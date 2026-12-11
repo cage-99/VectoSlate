@@ -488,6 +488,29 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
         accept(newConnection, transport: .usb)
     }
 
+    /// USB is server-initiated, so the iPad never receives a discovery advertisement
+    /// with the server's ID. Fall back to the persisted selection (or the only trusted
+    /// computer) so the auth request can name the right server.
+    private func resolvedUSBServer() -> ServerAdvertisement? {
+        if let selectedServerID, let trusted = trustStore.server(id: selectedServerID) {
+            return ServerAdvertisement(
+                serverID: trusted.peerID,
+                name: trusted.name,
+                port: port,
+                pairingAvailable: false
+            )
+        }
+
+        let peers = trustStore.allServers()
+        guard peers.count == 1, let only = peers.first else { return nil }
+        return ServerAdvertisement(
+            serverID: only.peerID,
+            name: only.name,
+            port: port,
+            pairingAvailable: false
+        )
+    }
+
     private func connectWiFi(to endpoint: NWEndpoint, server: ServerAdvertisement? = nil) {
         guard connection == nil, !isWiFiConnecting else { return }
 
@@ -558,13 +581,27 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
                 self.connectionTimeoutWorkItem = nil
                 self.isWiFiConnecting = false
                 self.didPublishConnected = true
+                // USB has no discovery step, so no advertisement arrives with the
+                // server's ID. Resolve it from the persisted selection instead;
+                // otherwise the auth request would carry the wrong server ID and
+                // every message after it would be rejected as unauthenticated.
                 self.activeServer = self.pendingWiFiServer
+                    ?? (transport == .usb ? self.resolvedUSBServer() : nil)
                 self.pendingWiFiServer = nil
                 self.startReceiveLoop(on: newConnection)
                 let sentAuthentication = self.sendAuthenticationIfNeeded()
                 if sentAuthentication {
                     self.publishState(.authenticating, transport: transport.rawValue, detail: "Checking trusted computer")
                 } else if self.activeServer != nil {
+                    self.requestPairingWithActiveServer()
+                } else if transport == .usb {
+                    // No trusted computer yet: ask the connected server for approval.
+                    self.activeServer = ServerAdvertisement(
+                        serverID: "",
+                        name: "InkWand Server",
+                        port: self.port,
+                        pairingAvailable: true
+                    )
                     self.requestPairingWithActiveServer()
                 } else {
                     self.isPreflightComplete = true

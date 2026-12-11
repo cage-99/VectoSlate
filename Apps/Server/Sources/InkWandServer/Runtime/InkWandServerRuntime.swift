@@ -299,8 +299,11 @@ final class InkWandServerRuntime: @unchecked Sendable {
     private func startUSBConnectorLoop(port: UInt16, coordinator: TabletSessionCoordinator) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self, weak coordinator] in
             var lastWaitingMessage = Date.distantPast
-            var retryDelay = 2.0
-            let maxRetryDelay = 30.0
+            // The tunnel endpoint is localhost, so a rejected/closed attempt is
+            // cheap. Retry quickly so a freshly launched app is picked up in well
+            // under a second instead of after an exponential backoff (up to 30s).
+            var retryDelay = 0.5
+            let maxRetryDelay = 5.0
 
             while self?.isRuntimeRunning == true {
                 guard let coordinator else { return }
@@ -313,8 +316,8 @@ final class InkWandServerRuntime: @unchecked Sendable {
 
                 do {
                     try client.connect()
-                    let activated = coordinator.runSession(client, transport: "USB")
-                    retryDelay = activated ? 2.0 : min(retryDelay * 1.8, maxRetryDelay)
+                    _ = coordinator.runSession(client, transport: "USB")
+                    retryDelay = 0.5
                 } catch {
                     let now = Date()
                     if now.timeIntervalSince(lastWaitingMessage) >= 5 {
