@@ -47,12 +47,38 @@ public struct TabletHello: Codable, Equatable, Sendable {
     public var canvasWidth: Double
     public var canvasHeight: Double
     public var deviceName: String
+    /// How the iPad is used. Older clients send no mode and mean `graphicsTablet`.
+    public var mode: DeviceMode
 
-    public init(protocolVersion: Int, canvasWidth: Double, canvasHeight: Double, deviceName: String) {
+    public init(
+        protocolVersion: Int,
+        canvasWidth: Double,
+        canvasHeight: Double,
+        deviceName: String,
+        mode: DeviceMode = .graphicsTablet
+    ) {
         self.protocolVersion = protocolVersion
         self.canvasWidth = canvasWidth
         self.canvasHeight = canvasHeight
         self.deviceName = deviceName
+        self.mode = mode
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case protocolVersion
+        case canvasWidth
+        case canvasHeight
+        case deviceName
+        case mode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        protocolVersion = try container.decode(Int.self, forKey: .protocolVersion)
+        canvasWidth = try container.decode(Double.self, forKey: .canvasWidth)
+        canvasHeight = try container.decode(Double.self, forKey: .canvasHeight)
+        deviceName = try container.decode(String.self, forKey: .deviceName)
+        mode = try container.decodeIfPresent(DeviceMode.self, forKey: .mode) ?? .graphicsTablet
     }
 }
 
@@ -155,6 +181,9 @@ public enum InkMessage: Equatable, Sendable {
     case pad(PadAction)
     case touchFrame([TouchSample])
     case cancel
+    case displayControl(DisplayControl)
+    case displayFrame(DisplayFrame)
+    case displayStatus(DisplayStatus)
 }
 
 extension InkMessage: Codable {
@@ -175,6 +204,9 @@ extension InkMessage: Codable {
         case pad
         case touchFrame
         case cancel
+        case displayControl
+        case displayFrame
+        case displayStatus
     }
 
     public init(from decoder: Decoder) throws {
@@ -202,6 +234,12 @@ extension InkMessage: Codable {
             self = .touchFrame(try container.decode([TouchSample].self, forKey: .payload))
         case .cancel:
             self = .cancel
+        case .displayControl:
+            self = .displayControl(try container.decode(DisplayControl.self, forKey: .payload))
+        case .displayFrame:
+            self = .displayFrame(try container.decode(DisplayFrame.self, forKey: .payload))
+        case .displayStatus:
+            self = .displayStatus(try container.decode(DisplayStatus.self, forKey: .payload))
         }
     }
 
@@ -240,6 +278,15 @@ extension InkMessage: Codable {
             try container.encode(touches, forKey: .payload)
         case .cancel:
             try container.encode(MessageType.cancel, forKey: .type)
+        case let .displayControl(control):
+            try container.encode(MessageType.displayControl, forKey: .type)
+            try container.encode(control, forKey: .payload)
+        case let .displayFrame(frame):
+            try container.encode(MessageType.displayFrame, forKey: .type)
+            try container.encode(frame, forKey: .payload)
+        case let .displayStatus(status):
+            try container.encode(MessageType.displayStatus, forKey: .type)
+            try container.encode(status, forKey: .payload)
         }
     }
 }
@@ -250,6 +297,10 @@ public extension InkMessage {
         case .authRequest, .authResponse, .pairingRequest, .pairingResponse, .encrypted:
             return false
         case .hello, .sample, .tool, .pad, .touchFrame, .cancel:
+            return true
+        case .displayControl, .displayFrame, .displayStatus:
+            // Video frames are canvas pixels; they ride the same secure session as
+            // stylus data instead of leaking the screen in clear text.
             return true
         }
     }
