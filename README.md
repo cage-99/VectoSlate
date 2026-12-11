@@ -2,8 +2,6 @@
 
 Use an iPad with Apple Pencil as a native Linux graphics tablet (and macOS desktop pen input).
 
-![InkWand running on iPad Pro](demo.gif)
-
 **Status:** actively developed fork of [LorenzoFerri/InkWand](https://github.com/LorenzoFerri/InkWand), published as `cage-99/VectoSlate`. This fork keeps the original iPad + desktop-server design and adds Linux-focused build/runtime fixes, layout-aware pad bindings, and pairing hardening.
 
 ## Features
