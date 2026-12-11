@@ -1,4 +1,10 @@
-import DefaultBackend
+#if os(Linux)
+    import GtkBackend
+#elseif os(macOS)
+    import AppKitBackend
+#elseif os(Windows)
+    import WinUIBackend
+#endif
 import Foundation
 import InkWandCore
 import SwiftCrossUI
