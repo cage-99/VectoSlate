@@ -1,20 +1,21 @@
 # InkWand
 
-Use an iPad with Apple Pencil as a native Linux graphics tablet (and macOS desktop pen input).
+Use an iPad with Apple Pencil as a native graphics tablet on Linux and macOS, or as a pen/mouse input device on Windows.
 
-**Status:** actively developed fork of [LorenzoFerri/InkWand](https://github.com/LorenzoFerri/InkWand), published as `cage-99/VectoSlate`. This fork keeps the original iPad + desktop-server design and adds Linux-focused build/runtime fixes, layout-aware pad bindings, and pairing hardening.
+**Status:** actively developed fork of [LorenzoFerri/InkWand](https://github.com/LorenzoFerri/InkWand), published as `cage-99/VectoSlate`. This fork keeps the original iPad + desktop-server design and adds Linux-focused build/runtime fixes, a Krita plugin bridge for the iPad control deck, layout-aware pad bindings, pairing hardening, and a Windows server backend.
 
 ## Features
 
 - **Apple Pencil input** with pressure and tilt (altitude/azimuth mapped to tablet tilt).
 - **Pen and eraser tools** (`PencilTool.pen` / `PencilTool.eraser`): with the Krita plugin the PEN/ERASE buttons set Krita's eraser mode directly; without it they switch the virtual pen/eraser tool tip (`BTN_TOOL_RUBBER`).
 - **Touch input** forwarded as a separate virtual touch surface (multitouch frames).
-- **Pad actions** from the iPad control deck: undo, redo, brush smaller/larger, opacity lower/higher, and pan (hold/release).
+- **Pad actions** from the iPad control deck: undo, redo, brush smaller/larger, opacity lower/higher, and pan (hold/release). Every deck button reacts over its whole surface, not just the icon.
 - **Krita plugin bridge**: pad actions are delivered to Krita as native Krita actions over loopback (`127.0.0.1:24819`), independent of keyboard layout and shortcuts; virtual key strokes remain the fallback (`Apps/KritaPlugin/`).
 - **Encrypted pairing & trusted devices**: 6-digit one-time pairing code or on-server approval for an incoming request, X25519 + HKDF-SHA256 + AES-256-GCM secure channel (`SecureChannel`), HMAC-based auth proof, and a persistent trusted-peer store.
 - **Wi-Fi and USB transports**: Wi-Fi discovery/connection (Bonjour/mDNS service `_inkwand._tcp` + UDP discovery) and USB via `iproxy`/usbmuxd tunnel (best-effort local tunnel on `port + 1`).
-- **Server UI**: desktop settings window + tray/status item (SwiftCrossUI; GTK backend on Linux, AppKit backend on macOS) showing status, pending pairing requests, trusted iPads, and virtual-device info.
-- **Linux autostart**: optional “Launch at login” entry written as a user autostart desktop file.
+- **Server UI**: desktop settings window + tray/status item (SwiftCrossUI; GTK backend on Linux, AppKit backend on macOS, optional WinUI window on Windows) showing status, pending pairing requests, trusted iPads, and virtual-device info.
+- **Windows server**: Winsock transport, UDP discovery, USB via `iproxy.exe`, headless by default with an optional WinUI settings window (`--ui`). Input is emulated with `SendInput` mouse events, so pressure, tilt and the native eraser tip are not available there; PEN/ERASE still work through the Krita plugin.
+- **Linux and Windows autostart**: optional “Launch at login” entry (a user autostart desktop file on Linux, a Startup `.cmd` on Windows).
 
 Only features present in this checkout are listed above.
 
@@ -23,7 +24,7 @@ Only features present in this checkout are listed above.
 | Path | What it is |
 | --- | --- |
 | `Apps/iPad/` | SwiftUI iPad app (Xcode project). Captures Apple Pencil/touch input and sends InkWand protocol messages. |
-| `Apps/Server/` | Desktop server app (`InkWandServer`, SwiftCrossUI). Receives messages, authenticates peers, and injects input events. |
+| `Apps/Server/` | Desktop server app (`InkWandServer`, SwiftCrossUI). Receives messages, authenticates peers, and injects input events (uinput on Linux, CoreGraphics on macOS, `SendInput` on Windows). |
 | `Packages/InkWandCore/` | Shared Swift package: protocol/messages, discovery constants, pairing/secure channel, input mapping, pad bindings, paths, and tests (`InkWandCoreTests`). |
 
 **Message flow (high level):**
@@ -64,6 +65,14 @@ sudo modprobe uinput
 
 - macOS 15+ (package platform). The server uses the AppKit backend and CoreGraphics input posting; macOS will prompt for input-related permissions on first use.
 
+### Windows (server)
+
+- Windows 10/11 with a Swift 6 toolchain (the manifest is shared with Linux/macOS).
+- The server runs **headless** by default. `--ui` opens the WinUI settings window; that window requires the Windows App Runtime 1.5 (DDLM) and is otherwise unavailable.
+- Input is emulated with `SendInput` mouse events: the pen moves the cursor and presses the left mouse button. Pressure, tilt and the native eraser tip are not exposed — PEN/ERASE still work through the Krita plugin (see [Using with Krita](#using-with-krita)).
+- For USB mode: `iproxy.exe` (libimobiledevice) on `PATH`.
+- Discovery uses the UDP responder only; the server does not register a Bonjour/mDNS service on Windows. Make sure UDP port `24817` reaches the server.
+
 ## Build
 
 ### Server
@@ -91,6 +100,16 @@ cd Apps/Server
 swift bundler run InkWandServer
 # or: swift bundler bundle InkWandServer
 ```
+
+### Windows server
+
+The same package builds on Windows with the Swift 6 toolchain:
+
+```powershell
+swift build --package-path Apps\Server -c release --product InkWandServer
+```
+
+The server starts headless. Add `--ui` to try the WinUI settings window (needs the Windows App Runtime 1.5). A debug build writes `InkWandServer.exe` under `Apps\Server\.build\debug\`; the ignored `InkWandServer-Windows-Debug/` folder is only for local bundles.
 
 ### Shared package tests
 
@@ -142,6 +161,7 @@ Trusted peers are stored locally by the server at:
 
 - Linux: `~/.local/share/inkwand/trusted-peers.json` (or `$XDG_DATA_HOME/inkwand/trusted-peers.json`)
 - macOS: `~/Library/Application Support/InkWand/trusted-peers.json`
+- Windows: `%LOCALAPPDATA%\InkWand\trusted-peers.json`
 
 (See `ProductPaths.default` in `Packages/InkWandCore/Sources/InkWandCore/Support/ProductPaths.swift`.)
 
@@ -160,6 +180,8 @@ That links `Apps/KritaPlugin/inkwand` and `kritapykrita_inkwand.desktop` into `$
 1. Restart Krita.
 2. Enable **InkWand** in *Settings → Configure Krita → Python Plugin Manager*.
 3. Restart Krita once more.
+
+On Windows the installer is a bash script, so copy `Apps/KritaPlugin/inkwand/` and `Apps/KritaPlugin/kritapykrita_inkwand.desktop` into `%APPDATA%\krita\pykrita` by hand (create the folder if it is missing), then follow the same restart/enable steps.
 
 The plugin logs to `$XDG_STATE_HOME/inkwand/krita-bridge.log` (default `~/.local/state/inkwand/krita-bridge.log`); after a restart the first line reads `listening on 127.0.0.1:24819`.
 
@@ -224,6 +246,7 @@ Bindings and the resolved layout are stored in:
 
 ```text
 ~/.config/inkwand/pad-bindings.json   # or $XDG_CONFIG_HOME/inkwand/pad-bindings.json
+%APPDATA%\InkWand\pad-bindings.json   # Windows
 ```
 
 Bindings you edit by hand survive a layout change; the rest are rebuilt from the new layout's defaults. Delete the file to start over. Source of truth: `Packages/InkWandCore/Sources/InkWandCore/Input/PadBindings.swift`, path from `ProductPaths.default.bindingStoreURL`.
@@ -237,7 +260,10 @@ If your layout differs from what is detected, or your Krita shortcuts are custom
 - **Server window does not appear (Linux):** ensure GTK 3 runtime/libraries required by the SwiftCrossUI GTK backend are installed.
 - **iPad cannot find the server on Wi-Fi:** make sure both devices are on the same network, allow local-network access on iPad, and allow TCP/UDP port `24817` through the firewall. Linux discovery publishing also needs `avahi-publish-service`.
 - **USB connection does not work:** install/check `iproxy` (libimobiledevice). InkWand starts an `iproxy` tunnel best-effort (`local port = server port + 1` to device port), but can also use an existing tunnel.
-- **Linux build/backend pitfall:** do not add a default SwiftCrossUI backend that pulls WinUI/Windows headers on Linux. The server manifest selects `GtkBackend` on Linux and `AppKitBackend` on macOS conditionally; adding an unconditional default backend can cause Windows-header build failures (e.g. `ShObjIdl.h`) on non-Windows systems.
+- **Linux/macOS build/backend pitfall:** the server manifest selects backends per platform — `GtkBackend` on Linux, `AppKitBackend` on macOS, `WinUIBackend` on Windows, each behind `#if os(...)`. Do not add an unconditional WinUI import or default backend: it pulls Windows headers (e.g. `ShObjIdl.h`) and breaks Linux/macOS builds.
+- **Windows: no pressure, tilt or native eraser tip:** the Windows backend injects `SendInput` mouse events, so the pen behaves like a mouse. PEN/ERASE still switch Krita through the plugin.
+- **Windows: `--ui` window does not open:** the WinUI settings window needs the Windows App Runtime 1.5 (DDLM). Run without `--ui` for the headless server, or install the runtime.
+- **Windows: iPad cannot find the server:** Windows does not publish Bonjour/mDNS; discovery relies on the UDP responder. Allow TCP **and** UDP port `24817` through Windows Firewall, or use USB with `iproxy.exe` on `PATH`.
 - **Port already in use:** the server reports when port `24817` is occupied. Stop the conflicting process or run with a different port.
 - **Stale autostart entry after moving an AppImage:** InkWand detects stale autostart paths; disable/re-enable “Launch at login” to rewrite `~/.config/autostart/inkwand.desktop`.
 
@@ -257,11 +283,11 @@ If your layout differs from what is detected, or your Krita shortcuts are custom
 │       ├── Bundler.toml            # Swift Bundler metadata
 │       └── Sources/InkWandServer/
 │           ├── App/                # SwiftCrossUI app/settings UI
-│           ├── Input/              # Linux uinput / macOS input backends
+│           ├── Input/              # Linux uinput / macOS / Windows input backends
 │           ├── Runtime/            # Server lifecycle/runtime
 │           ├── Session/            # Auth + session coordination
 │           ├── Support/            # Logging/errors/shutdown helpers
-│           └── Transport/          # Wi-Fi listener, UDP discovery, USB tunnel, Bonjour
+│           └── Transport/          # Wi-Fi listener, UDP discovery, USB tunnel, Bonjour/Winsock
 ├── Packages/
 │   └── InkWandCore/
 │       ├── Package.swift
@@ -282,7 +308,7 @@ swift test --package-path Packages/InkWandCore
 ## Credits
 
 - Original project and concept: [Lorenzo Ferri / InkWand](https://github.com/LorenzoFerri/InkWand).
-- This fork (`cage-99/VectoSlate`) adds its own Linux-focused fixes and workflow improvements, including Linux server build/backend selection fixes, layout-aware pad-binding work, and pairing hardening.
+- This fork (`cage-99/VectoSlate`) adds its own fixes and workflow improvements, including Linux server build/backend selection fixes, layout-aware pad-binding work, the Krita pad bridge (including PEN/ERASE), whole-surface iPad deck buttons, pairing hardening, and a Windows server backend.
 
 ## License
 
