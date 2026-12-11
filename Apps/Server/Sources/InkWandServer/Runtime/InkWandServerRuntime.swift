@@ -355,6 +355,15 @@ final class InkWandServerRuntime: @unchecked Sendable {
             pad: MacPadDevice(),
             mapper: MacInputDeviceMapper()
         )
+        #elseif os(Windows)
+        _ = bindingStore
+        ServerLog.info("Using Windows SendInput tablet backend (basic pen/mouse emulation; pressure/tilt not exposed as native tablet).")
+        return InputDeviceSet(
+            pen: WindowsPenInputDevice(maxX: mapper.maxX, maxY: mapper.maxY, maxPressure: mapper.maxPressure),
+            touch: WindowsTouchInputDevice(),
+            pad: WindowsPadDevice(),
+            mapper: WindowsInputDeviceMapper()
+        )
         #else
         throw ValidationFailure("InkWandServer does not support virtual input devices on this platform.")
         #endif

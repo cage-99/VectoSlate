@@ -7,6 +7,11 @@ enum ServerLog {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("InkWand", isDirectory: true)
         else { return nil }
+        #elseif os(Windows)
+        let base = (ProcessInfo.processInfo.environment["LOCALAPPDATA"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("AppData\\Local", isDirectory: true))
+            .appendingPathComponent("InkWand", isDirectory: true)
         #else
         let home = FileManager.default.homeDirectoryForCurrentUser
         let base = home.appendingPathComponent(".local/share/inkwand", isDirectory: true)

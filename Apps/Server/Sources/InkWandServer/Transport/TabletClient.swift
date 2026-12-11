@@ -1,12 +1,22 @@
 import Foundation
 #if os(Linux)
 import Glibc
+#elseif os(Windows)
+import WinSDK
 #else
 import Darwin
 #endif
 import InkWandCore
 
 final class TabletClient: @unchecked Sendable {
+    #if os(Windows)
+    private typealias SocketHandle = SOCKET
+    private static let invalidSocket: SocketHandle = INVALID_SOCKET
+    #else
+    private typealias SocketHandle = Int32
+    private static let invalidSocket: SocketHandle = -1
+    #endif
+
     /// Upper bound for a single newline-framed message sitting in the receive buffer.
     /// Without it a peer that never sends `\n` grows the buffer until the process is killed.
     static let maxPendingMessageBytes = 1 * 1024 * 1024
@@ -14,8 +24,16 @@ final class TabletClient: @unchecked Sendable {
     private let host: String
     private let port: UInt16
     private let verbose: Bool
-    private var fd: Int32 = -1
+    private var fd: SocketHandle = TabletClient.invalidSocket
     var secureSession: SecureSession?
+
+    #if os(Windows)
+    private static let socketStartup: Bool = {
+        var wsaData = WSAData()
+        _ = WSAStartup(UInt16(0x0202), &wsaData)
+        return true
+    }()
+    #endif
 
     init(host: String, port: UInt16, verbose: Bool) {
         self.host = host
@@ -23,6 +41,16 @@ final class TabletClient: @unchecked Sendable {
         self.verbose = verbose
     }
 
+    #if os(Windows)
+    init(acceptedSocket: SOCKET, verbose: Bool) {
+        Self.ensureSocketStartup()
+        self.host = "accepted"
+        self.port = 0
+        self.verbose = verbose
+        self.fd = acceptedSocket
+        Self.setLowLatency(fd)
+    }
+    #else
     init(acceptedFileDescriptor: Int32, verbose: Bool) {
         self.host = "accepted"
         self.port = 0
@@ -30,37 +58,48 @@ final class TabletClient: @unchecked Sendable {
         self.fd = acceptedFileDescriptor
         Self.setLowLatency(fd)
     }
+    #endif
 
     deinit {
         close()
     }
 
     func connect() throws {
-        guard fd < 0 else {
+        Self.ensureSocketStartup()
+        guard fd == Self.invalidSocket else {
             return
         }
 
         #if os(Linux)
         fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        #elseif os(Windows)
+        fd = WinSDK.socket(AF_INET, Int32(SOCK_STREAM), Int32(IPPROTO_TCP.rawValue))
         #else
         fd = socket(AF_INET, SOCK_STREAM, 0)
         #endif
-        guard fd >= 0 else {
-            throw ServerError.posix("socket", errno)
+        guard fd != Self.invalidSocket else {
+            throw ServerError.posix("socket", Self.lastSocketError())
         }
         Self.setLowLatency(fd)
 
         var address = sockaddr_in()
+        #if os(Windows)
+        address.sin_family = ADDRESS_FAMILY(AF_INET)
+        address.sin_port = port.bigEndian
+        #else
         address.sin_family = sa_family_t(AF_INET)
         address.sin_port = port.bigEndian
+        #endif
 
-        guard inet_pton(AF_INET, host, &address.sin_addr) == 1 else {
+        guard Self.parseIPv4(host, into: &address.sin_addr) else {
             throw ServerError.invalidHost(host)
         }
 
         let result = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPointer in
-                #if os(Linux)
+                #if os(Windows)
+                WinSDK.connect(fd, sockaddrPointer, Int32(MemoryLayout<sockaddr_in>.size))
+                #elseif os(Linux)
                 Glibc.connect(fd, sockaddrPointer, socklen_t(MemoryLayout<sockaddr_in>.size))
                 #else
                 Darwin.connect(fd, sockaddrPointer, socklen_t(MemoryLayout<sockaddr_in>.size))
@@ -68,9 +107,15 @@ final class TabletClient: @unchecked Sendable {
             }
         }
 
+        #if os(Windows)
         guard result == 0 else {
-            throw ServerError.posix("connect", errno)
+            throw ServerError.posix("connect", Self.lastSocketError())
         }
+        #else
+        guard result == 0 else {
+            throw ServerError.posix("connect", Self.lastSocketError())
+        }
+        #endif
 
         if verbose {
             print("connected to \(host):\(port)")
@@ -82,22 +127,28 @@ final class TabletClient: @unchecked Sendable {
         var buffer = [UInt8](repeating: 0, count: 4096)
 
         while true {
-            #if os(Linux)
-            let readCount = Glibc.recv(fd, &buffer, buffer.count, 0)
+            let readCount: Int
+            #if os(Windows)
+            readCount = buffer.withUnsafeMutableBytes { raw in
+                Int(WinSDK.recv(fd, raw.baseAddress?.assumingMemoryBound(to: CChar.self), Int32(raw.count), 0))
+            }
+            #elseif os(Linux)
+            readCount = Glibc.recv(fd, &buffer, buffer.count, 0)
             #else
-            let readCount = Darwin.recv(fd, &buffer, buffer.count, 0)
+            readCount = Darwin.recv(fd, &buffer, buffer.count, 0)
             #endif
             if readCount == 0 {
                 throw ServerError.connectionClosed
             }
             guard readCount > 0 else {
-                if errno == EINTR {
+                let code = Self.lastSocketError()
+                if Self.isInterrupted(code) {
                     continue
                 }
-                throw ServerError.posix("recv", errno)
+                throw ServerError.posix("recv", code)
             }
 
-            pending.append(buffer, count: readCount)
+            pending.append(contentsOf: buffer.prefix(readCount))
 
             while let newline = pending.firstIndex(of: 0x0A) {
                 let line = pending.prefix(through: newline)
@@ -143,16 +194,21 @@ final class TabletClient: @unchecked Sendable {
             guard let baseAddress = buffer.baseAddress else { return }
             var sent = 0
             while sent < data.count {
-                #if os(Linux)
-                let written = Glibc.send(fd, baseAddress.advanced(by: sent), data.count - sent, 0)
+                let remaining = data.count - sent
+                let written: Int
+                #if os(Windows)
+                written = Int(WinSDK.send(fd, baseAddress.advanced(by: sent).assumingMemoryBound(to: CChar.self), Int32(remaining), 0))
+                #elseif os(Linux)
+                written = Glibc.send(fd, baseAddress.advanced(by: sent), remaining, 0)
                 #else
-                let written = Darwin.send(fd, baseAddress.advanced(by: sent), data.count - sent, 0)
+                written = Darwin.send(fd, baseAddress.advanced(by: sent), remaining, 0)
                 #endif
                 guard written > 0 else {
-                    if errno == EINTR {
+                    let code = Self.lastSocketError()
+                    if Self.isInterrupted(code) {
                         continue
                     }
-                    throw ServerError.posix("send", errno)
+                    throw ServerError.posix("send", code)
                 }
                 sent += written
             }
@@ -160,18 +216,62 @@ final class TabletClient: @unchecked Sendable {
     }
 
     func close() {
-        if fd >= 0 {
-            #if os(Linux)
-            _ = Glibc.close(fd)
-            #else
-            _ = Darwin.close(fd)
-            #endif
-            fd = -1
-        }
+        guard fd != Self.invalidSocket else { return }
+        #if os(Windows)
+        _ = WinSDK.closesocket(fd)
+        #elseif os(Linux)
+        _ = Glibc.close(fd)
+        #else
+        _ = Darwin.close(fd)
+        #endif
+        fd = Self.invalidSocket
     }
 
-    private static func setLowLatency(_ fd: Int32) {
+    private static func setLowLatency(_ fd: SocketHandle) {
         var enabled: Int32 = 1
+        #if os(Windows)
+        _ = withUnsafePointer(to: &enabled) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: MemoryLayout<Int32>.size) { bytes in
+                setsockopt(fd, Int32(IPPROTO_TCP.rawValue), Int32(TCP_NODELAY), bytes, Int32(MemoryLayout<Int32>.size))
+            }
+        }
+        #else
         _ = setsockopt(fd, Int32(IPPROTO_TCP), TCP_NODELAY, &enabled, socklen_t(MemoryLayout<Int32>.size))
+        #endif
+    }
+
+    private static func ensureSocketStartup() {
+        #if os(Windows)
+        _ = socketStartup
+        #endif
+    }
+
+    private static func lastSocketError() -> Int32 {
+        #if os(Windows)
+        return Int32(WSAGetLastError())
+        #else
+        return errno
+        #endif
+    }
+
+    private static func isInterrupted(_ code: Int32) -> Bool {
+        #if os(Windows)
+        return code == Int32(WSAEINTR)
+        #else
+        return code == EINTR
+        #endif
+    }
+
+    private static func parseIPv4(_ host: String, into address: inout in_addr) -> Bool {
+        #if os(Windows)
+        return host.withCString(encodedAs: UTF16.self) { pointer in
+            InetPtonW(Int32(AF_INET), pointer, &address) == 1
+        }
+        #else
+        var tmp = address
+        let ok = inet_pton(AF_INET, host, &tmp) == 1
+        if ok { address = tmp }
+        return ok
+        #endif
     }
 }

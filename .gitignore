@@ -38,6 +38,9 @@ Xcode_*.xip
 .agents/
 .codex/
 
+# Output
+InkWandServer-Windows-Debug/
+
 # Python bytecode (Krita plugin)
 __pycache__/
 *.pyc
