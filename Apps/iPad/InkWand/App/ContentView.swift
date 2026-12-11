@@ -58,11 +58,20 @@ struct ContentView: View {
     }
 
     private var drawingSurface: some View {
-        PencilCaptureRepresentable(
-            connection: connection,
-            controlsPosition: controlsPosition,
-            reservesControlDeckSpace: false
-        )
+        ZStack {
+            if connection.deviceMode == .graphicsDisplay {
+                DisplaySurfaceView(image: connection.displayImage, status: connection.displayStatus)
+            } else {
+                Color.black
+            }
+
+            PencilCaptureRepresentable(
+                connection: connection,
+                controlsPosition: controlsPosition,
+                reservesControlDeckSpace: false,
+                isDisplayMode: connection.deviceMode == .graphicsDisplay
+            )
+        }
         .background(Color.black)
         .frame(maxWidth: .infinity)
     }
