@@ -1,6 +1,8 @@
 import Foundation
 #if os(Linux)
 import Glibc
+#elseif os(Windows)
+import WinSDK
 #else
 import Darwin
 #endif
@@ -11,6 +13,9 @@ enum NetworkInterfaces {
     }
 
     static func localIPv4AddressRecords() -> [(address: String, interfaceName: String)] {
+        #if os(Windows)
+        return windowsLocalIPv4AddressRecords()
+        #else
         var interfacesPointer: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&interfacesPointer) == 0, let firstInterface = interfacesPointer else {
             return []
@@ -52,5 +57,60 @@ enum NetworkInterfaces {
         }
 
         return addresses
+        #endif
     }
+
+    #if os(Windows)
+    private static func windowsLocalIPv4AddressRecords() -> [(address: String, interfaceName: String)] {
+        var size: ULONG = 0
+        var hint = [UInt8](repeating: 0, count: Int(MemoryLayout<IP_ADAPTER_ADDRESSES>.size))
+        let flags = ULONG(GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER)
+        var result = hint.withUnsafeMutableBytes { raw in
+            GetAdaptersAddresses(ULONG(AF_UNSPEC), flags, nil, raw.baseAddress?.assumingMemoryBound(to: IP_ADAPTER_ADDRESSES.self), &size)
+        }
+        var buffer = [UInt8](repeating: 0, count: Int(size == 0 ? 15_000 : size))
+        result = buffer.withUnsafeMutableBytes { raw in
+            GetAdaptersAddresses(ULONG(AF_UNSPEC), flags, nil, raw.baseAddress?.assumingMemoryBound(to: IP_ADAPTER_ADDRESSES.self), &size)
+        }
+        guard result == ERROR_SUCCESS else { return [] }
+
+        var addresses: [(address: String, interfaceName: String)] = []
+        buffer.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress?.assumingMemoryBound(to: IP_ADAPTER_ADDRESSES.self) else { return }
+            var current: UnsafeMutablePointer<IP_ADAPTER_ADDRESSES>? = base
+            while let adapter = current {
+                let adapterName: String = {
+                    guard let ptr = adapter.pointee.FriendlyName else { return "adapter" }
+                    var chars: [UInt16] = []
+                    var i = 0
+                    while ptr[i] != 0 { chars.append(UInt16(ptr[i])); i += 1 }
+                    return String(decoding: chars, as: UTF16.self)
+                }()
+                let isUp = adapter.pointee.OperStatus == IfOperStatusUp
+                let isLoopback = adapter.pointee.IfType == IF_TYPE_SOFTWARE_LOOPBACK
+                if isUp && !isLoopback {
+                    var unicast = adapter.pointee.FirstUnicastAddress
+                    while let ua = unicast {
+                        let sa = ua.pointee.Address.lpSockaddr
+                        if let sa, Int32(sa.pointee.sa_family) == AF_INET {
+                            let ipv4 = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+                            var addr = ipv4.sin_addr
+                            var ipBuffer = [WCHAR](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                            let ok = InetNtopW(Int32(AF_INET), &addr, &ipBuffer, Int(INET_ADDRSTRLEN))
+                            if ok != nil {
+                                let ip = String(decoding: ipBuffer.prefix { $0 != 0 }.map { UInt16($0) }, as: UTF16.self)
+                                if !ip.isEmpty {
+                                    addresses.append((address: ip, interfaceName: adapterName))
+                                }
+                            }
+                        }
+                        unicast = ua.pointee.Next
+                    }
+                }
+                current = adapter.pointee.Next
+            }
+        }
+        return addresses
+    }
+    #endif
 }

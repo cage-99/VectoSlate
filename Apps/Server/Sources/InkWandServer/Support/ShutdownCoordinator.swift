@@ -2,6 +2,8 @@ import Dispatch
 import Foundation
 #if os(Linux)
 import Glibc
+#elseif os(Windows)
+import WinSDK
 #else
 import Darwin
 #endif
@@ -20,6 +22,11 @@ final class ShutdownCoordinator: @unchecked Sendable {
     }
 
     func installSignalHandlers() {
+        #if os(Windows)
+        // DispatchSource.makeSignalSource is not supported on Windows.
+        // Ctrl+C/termination is handled by the console/runtime.
+        return
+        #else
         signal(SIGINT, SIG_IGN)
         signal(SIGTERM, SIG_IGN)
 
@@ -31,6 +38,7 @@ final class ShutdownCoordinator: @unchecked Sendable {
             source.resume()
             return source
         }
+        #endif
     }
 
     func shutdownAndExit() -> Never {

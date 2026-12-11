@@ -7,7 +7,41 @@ import SwiftCrossUI
     import SwiftBundlerRuntime
 #endif
 
+#if os(Windows)
 @main
+enum InkWandServerMain {
+    static func main() {
+        let args = CommandLine.arguments
+        if args.contains("--ui") {
+            InkWandServerApp.main()
+            return
+        }
+
+        GTKThemePreference.configureIfPossible()
+        let runtime = InkWandServerRuntime()
+        let shutdownCoordinator = ShutdownCoordinator()
+        shutdownCoordinator.setCleanup {
+            runtime.stop()
+        }
+        shutdownCoordinator.installSignalHandlers()
+
+        do {
+            try runtime.start()
+        } catch {
+            ServerLog.error("Failed to start InkWand Server: \(error)")
+            Foundation.exit(1)
+        }
+
+        ServerLog.info("InkWand Server running in headless mode (Windows). Press Ctrl+C to stop.")
+        ServerLog.info("Tip: start with --ui to try the WinUI interface (requires Windows App Runtime 1.5 DDLM).")
+        dispatchMain()
+    }
+}
+#endif
+
+#if !os(Windows)
+@main
+#endif
 @HotReloadable
 struct InkWandServerApp: App {
     private static let runtime = InkWandServerRuntime()
@@ -80,7 +114,7 @@ struct InkWandServerApp: App {
             Divider()
             Button("Open Settings") { openWindow(id: "settings") }
             Divider()
-            #if os(Linux)
+            #if os(Linux) || os(Windows)
                 Button(appState.autostartEnabled ? "Disable launch at startup" : "Launch when system starts") {
                     setAutostart(enabled: !appState.autostartEnabled)
                 }
@@ -108,7 +142,11 @@ struct InkWandServerApp: App {
         do {
             let manager = AutostartManager(fileURL: AutostartManager.defaultFileURL())
             if enabled {
+                #if os(Windows)
+                let appPath = CommandLine.arguments[0]
+                #else
                 let appPath = ProcessInfo.processInfo.environment["APPIMAGE"] ?? CommandLine.arguments[0]
+                #endif
                 try manager.enable(appImagePath: appPath)
             } else {
                 try manager.disable()

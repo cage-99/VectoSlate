@@ -25,6 +25,17 @@ public struct ProductPaths: Equatable, Sendable {
             ?? home.appendingPathComponent("Library/Application Support", isDirectory: true)
         let base = applicationSupport.appendingPathComponent("InkWand", isDirectory: true)
         return ProductPaths(configDirectory: base, dataDirectory: base)
+        #elseif os(Windows)
+        let appData = environment["APPDATA"].map(URL.init(fileURLWithPath:))
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? home.appendingPathComponent("AppData").appendingPathComponent("Roaming", isDirectory: true)
+        let localAppData = environment["LOCALAPPDATA"].map(URL.init(fileURLWithPath:))
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? home.appendingPathComponent("AppData").appendingPathComponent("Local", isDirectory: true)
+        return ProductPaths(
+            configDirectory: appData.appendingPathComponent("InkWand", isDirectory: true),
+            dataDirectory: localAppData.appendingPathComponent("InkWand", isDirectory: true)
+        )
         #else
         let configBase = environment["XDG_CONFIG_HOME"].map(URL.init(fileURLWithPath:)) ?? home.appendingPathComponent(".config")
         let dataBase = environment["XDG_DATA_HOME"].map(URL.init(fileURLWithPath:)) ?? home.appendingPathComponent(".local/share")

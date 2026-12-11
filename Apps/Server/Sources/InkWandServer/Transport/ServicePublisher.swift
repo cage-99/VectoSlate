@@ -42,6 +42,11 @@ final class ServicePublisher {
             print("published Bonjour service _inkwand._tcp on port \(port)")
         }
         return ServicePublisher(process: nil, service: service, delegate: delegate, verbose: verbose)
+        #elseif os(Windows)
+        // Native Bonjour/mDNS registration on Windows varies by installed services.
+        // UDP discovery is implemented and works without it, so we skip registration here.
+        print("Bonjour/mDNS advertisement not registered natively on Windows; iPad can still discover via UDP or connect by IP.")
+        return ServicePublisher(process: nil, verbose: verbose)
         #else
         guard let avahiPublishService = commandPath("avahi-publish-service") else {
             print("avahi-publish-service not found; Wi-Fi discovery may not be available.")
@@ -104,6 +109,7 @@ final class ServicePublisher {
         process.waitUntilExit()
     }
 
+    #if os(Linux)
     private static func commandPath(_ name: String) -> String? {
         let process = Process()
         let output = Pipe()
@@ -124,7 +130,6 @@ final class ServicePublisher {
         }
     }
 
-    #if os(Linux)
     private func waitForExit(_ process: Process, timeout: TimeInterval) {
         let deadline = Date().addingTimeInterval(timeout)
         while process.isRunning && Date() < deadline {

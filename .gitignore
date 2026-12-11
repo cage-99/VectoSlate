@@ -24,3 +24,6 @@ xcuserdata/
 .env.*
 .agents/
 .codex/
+
+# Output
+InkWandServer-Windows-Debug/
