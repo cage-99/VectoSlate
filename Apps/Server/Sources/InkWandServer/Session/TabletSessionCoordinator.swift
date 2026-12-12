@@ -209,6 +209,14 @@ final class TabletSessionCoordinator: @unchecked Sendable {
             }
             didReceiveHello = true
             ServerLog.info("Connected to \(hello.deviceName) via \(transport) (\(Int(hello.canvasWidth))x\(Int(hello.canvasHeight))).")
+            // A repeated hello is how the iPad reports a mode switch mid-session.
+            // The stream lifecycle must follow it, but stream teardown takes the
+            // state lock (not recursive), so it hops onto the display queue.
+            if hello.mode != activeMode {
+                activeMode = hello.mode
+                let coordinator = self
+                displayControlQueue.async { coordinator.applyModeChange(hello.mode) }
+            }
 
         case let .sample(sample):
             guard didReceiveHello else {
@@ -539,6 +547,20 @@ final class TabletSessionCoordinator: @unchecked Sendable {
         displayStreamer = streamer
         lock.unlock()
         return streamer
+    }
+
+    /// Applies a device mode reported by a repeated hello.
+    ///
+    /// Never called with the state lock held: it takes the lock and stops the
+    /// streamer, which must not happen from inside `handle`.
+    func applyModeChange(_ mode: DeviceMode) {
+        switch mode {
+        case .graphicsTablet:
+            stopDisplayStreamLocked(reason: "mode switch to graphics tablet")
+        case .graphicsDisplay:
+            // The iPad follows a display-mode hello with displayControl(.start).
+            break
+        }
     }
 
     private func stopDisplayStreamLocked(reason: String?) {

@@ -1067,7 +1067,9 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             case .graphicsDisplay:
                 self.sendHello()
             case .graphicsTablet:
-                self.sendMessage(.displayControl(.stopControl))
+                // A repeated hello reports the switch; sendHello also stops the
+                // stream for this mode, so the server can drop the streamer.
+                self.sendHello()
                 self.clearDisplayState()
             }
         }

@@ -93,6 +93,40 @@ final class DisplayStreamingTests: XCTestCase {
         XCTAssertTrue(DisplayStreamer.isEnabled(environment: [:]))
         XCTAssertFalse(DisplayStreamer.isEnabled(environment: ["INKWAND_DISPLAY_STREAM": "0"]))
     }
+
+    func testModeSwitchToTabletStopsWithoutCreatingAStreamer() throws {
+        let coordinator = try makeCoordinator()
+        // Must not deadlock: the real call path happens while the state lock has
+        // just been released.
+        coordinator.applyModeChange(.graphicsTablet)
+        XCTAssertNil(coordinator.displayStreamerForTesting)
+        XCTAssertEqual(coordinator.activeModeForTesting, .graphicsTablet)
+    }
+
+    func testModeSwitchToDisplayLeavesStreamerCreationToDisplayControl() throws {
+        let coordinator = try makeCoordinator()
+        coordinator.applyModeChange(.graphicsDisplay)
+        // Starting the stream is the client's displayControl(.start) job.
+        XCTAssertNil(coordinator.displayStreamerForTesting)
+    }
+
+    private func makeCoordinator() throws -> TabletSessionCoordinator {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("inkwand-display-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let store = try TrustStore(url: directory.appendingPathComponent("trust.json"), defaultLocalName: "InkWand")
+        let pairing = PairingManager(store: store)
+        let auth = TabletSessionAuthenticator(pairingManager: pairing, trustStore: store)
+        return TabletSessionCoordinator(
+            device: FakePenInputDevice(),
+            padDevice: FakePadInputDevice(),
+            touchDevice: FakeTouchInputDevice(),
+            inputMapper: FakeDesktopInputMapper(),
+            authenticator: auth,
+            verbose: false
+        )
+    }
 }
 
 private final class FakePenInputDevice: PenInputDevice {
