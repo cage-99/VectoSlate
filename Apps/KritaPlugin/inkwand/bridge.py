@@ -109,7 +109,7 @@ class InkBridgeServer(QObject):
         buffer = self._buffers[socket] + bytes(socket.readAll())
         while b"\n" in buffer:
             line, buffer = buffer.split(b"\n", 1)
-            self._handle(line)
+            self._handle(socket, line)
         self._buffers[socket] = buffer
 
     def _forget(self, socket):
@@ -117,7 +117,7 @@ class InkBridgeServer(QObject):
         self._buffers.pop(socket, None)
         socket.deleteLater()
 
-    def _handle(self, raw):
+    def _handle(self, socket, raw):
         text = raw.decode("utf-8", "replace").strip()
         if not text:
             return
@@ -131,6 +131,9 @@ class InkBridgeServer(QObject):
             return
 
         action = message.get("action")
+        if action == "canvasGeometry":
+            self._reply_canvas_geometry(socket)
+            return
         if action == "tool":
             self._apply_tool(message.get("tool"))
             return
@@ -151,6 +154,32 @@ class InkBridgeServer(QObject):
             return
         krita_action.trigger()
         log(action)
+
+    def _reply_canvas_geometry(self, socket):
+        instance = Krita.instance()
+        window = instance.activeWindow()
+        view = window.activeView() if window is not None else None
+        canvas = view.canvas() if view is not None else None
+        if canvas is None:
+            log("canvasGeometry requested but no active canvas")
+            return
+        try:
+            top_left = canvas.mapToGlobal(canvas.rect().topLeft())
+            size = canvas.size()
+            # Hyprland screen coordinates are logical pixels. Qt global coords are also
+            # logical on Wayland/X11 in this setup, so do not multiply by devicePixelRatio.
+            payload = {
+                "x": int(top_left.x()),
+                "y": int(top_left.y()),
+                "width": int(size.width()),
+                "height": int(size.height()),
+            }
+            line = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+            socket.write(line)
+            socket.flush()
+            log("canvasGeometry {}x{}+{},{}".format(payload["width"], payload["height"], payload["x"], payload["y"]))
+        except Exception as error:
+            log("canvasGeometry failed: {}".format(error))
 
     def _apply_tool(self, tool):
         """Set Krita's eraser mode to match the iPad's PEN/ERASE selection."""
