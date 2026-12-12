@@ -34,7 +34,7 @@ Only features present in this checkout are listed above.
 3. iPad sends a `hello` (`TabletHello`, includes `protocolVersion`) and then input messages (`sample`, `tool`, `pad`, `touchFrame`, `cancel`).
 4. The server maps samples to virtual input devices and emits events.
 
-**Protocol version:** `inkWandProtocolVersion = 2` (`Packages/InkWandCore/Sources/InkWandCore/Protocol/ProtocolVersion.swift`). The server rejects incompatible hello versions.
+**Protocol version:** `inkWandProtocolVersion = 3` (`Packages/InkWandCore/Sources/InkWandCore/Protocol/ProtocolVersion.swift`). The server rejects incompatible hello versions. Version 3 adds `graphicsDisplay` (Grafikscreen) messages (`displayControl`/`displayFrame`/`displayStatus`) and `TabletHello.mode` (older clients omit `mode` and mean `graphicsTablet`).
 
 ## Requirements
 
@@ -72,6 +72,7 @@ sudo modprobe uinput
 - Input is emulated with `SendInput` mouse events: the pen moves the cursor and presses the left mouse button. Pressure, tilt and the native eraser tip are not exposed — PEN/ERASE still work through the Krita plugin (see [Using with Krita](#using-with-krita)).
 - For USB mode: `iproxy.exe` (libimobiledevice) on `PATH`.
 - Discovery uses the UDP responder only; the server does not register a Bonjour/mDNS service on Windows. Make sure UDP port `24817` reaches the server.
+- Graphics display (Grafikscreen) capture is **not implemented on Windows yet**; the first capture path is Linux/Wayland (Hyprland + `grim`).
 
 ## Build
 
@@ -253,10 +254,49 @@ Bindings you edit by hand survive a layout change; the rest are rebuilt from the
 
 If your layout differs from what is detected, or your Krita shortcuts are customized, adjust the key codes in that file — a stroke is simply the list of evdev key codes pressed in order and released in reverse.
 
+## Graphics screen mode
+
+Grafikscreen (`graphicsDisplay`) turns the iPad into a graphics display: it keeps the same Apple Pencil/touch input path as the original tablet mode, but also streams the computer's Krita canvas back to the iPad as live JPEG frames. The iPad shows the real pixels Krita renders, so the pen lands on the image you see.
+
+### How to switch
+
+On the iPad, open the options panel and choose **Modus → Grafikscreen**. Switching back to **Grafiktablet** restores the original blank-surface input mode. The selected mode is stored locally on the iPad (`inkwand.deviceMode`) and restored on reconnect.
+
+### What the computer needs
+
+- **Linux/Wayland + Hyprland** with `grim` installed (capture path used now). `hyprctl` is used to locate the Krita window.
+- **Linux/X11** with `ffmpeg` (planned capture path; not implemented yet).
+- The **InkWand Krita plugin** installed and enabled in Krita, so the server can ask Krita for the canvas geometry over the local bridge (`127.0.0.1:24819`). See [Using with Krita](#using-with-krita).
+- The normal InkWand server/iPad pairing and connection (Wi-Fi or USB).
+
+You can verify the capture prerequisites on this machine with:
+
+```bash
+Apps/Server/scripts/display-check.sh
+```
+
+It reports the detected Krita window region, checks `grim`/`ffmpeg`, captures one JPEG frame, and prints the byte size and elapsed milliseconds. Use `--json` for machine-readable output.
+
+### What the iPad shows
+
+- The live Krita canvas region as an MJPEG stream (`displayFrame` messages over the existing encrypted session).
+- A status message when the feed is not available (for example, Krita window/canvas geometry not found), instead of a silent black surface.
+
+### Limitations
+
+- **Linux-first:** the implemented capture path is Hyprland/Wayland via `grim`. X11/ffmpeg and Windows capture are not implemented yet.
+- **MJPEG transport:** frames are independent JPEG images sent over the existing encrypted JSON-line session (no separate media socket).
+- **Default 15 fps** (`framesPerSecond: 15`, JPEG quality `0.55`, max frame `1600x1200` unless the iPad requests different bounds).
+- **No hardware video decode/encode:** latency depends on capture, JPEG size, USB/Wi-Fi throughput, and iPad draw time. Expect visible but usable latency; prefer USB for lower jitter.
+- **Protocol v3:** display control/frame/status messages require protocol version 3. Older clients that do not send a mode default to Grafiktablet.
+
 ## Troubleshooting
 
 - **No pressure / pen behaves like a mouse:** check `/dev/uinput` permissions and confirm the `uinput` module is loaded. The server creates `InkWand Virtual Pen`, `InkWand Touch Surface`, and `InkWand Pad`; if it cannot open `/dev/uinput`, it cannot inject tablet events.
 - **Pad buttons do nothing in Krita:** check that the plugin is linked *and* enabled (restart Krita twice: once after `Apps/KritaPlugin/install.sh`, once after enabling it in the Python Plugin Manager). If `~/.local/state/inkwand/krita-bridge.log` has no `listening on 127.0.0.1:24819` line, the plugin is not loaded; if the server logs `via virtual-keys`, the plugin was not reachable and the key-stroke fallback ran instead.
+- **Grafikscreen stays black:** the server could not capture a canvas region. Confirm Krita is running, the InkWand plugin is enabled, and `~/.local/state/inkwand/krita-bridge.log` shows `listening on 127.0.0.1:24819`. Run `Apps/Server/scripts/display-check.sh` — it should find the Krita window and capture one JPEG frame. If the check fails, make sure `grim` works on your Hyprland/Wayland session (`grim -g "0,0 100x100" /tmp/test.jpg`).
+- **Graphics stream is choppy:** lower the stream cost (smaller max frame, lower JPEG quality, or fewer frames per second) and prefer USB over Wi-Fi. The default is 15 fps MJPEG over the existing encrypted session; Wi-Fi jitter and large canvases increase latency.
+- **Mode resets after restart:** the iPad stores the selected mode in `inkwand.deviceMode`. If it falls back to Grafiktablet, reselect **Modus → Grafikscreen** and confirm the iPad build includes display-mode persistence.
 - **Server window does not appear (Linux):** ensure GTK 3 runtime/libraries required by the SwiftCrossUI GTK backend are installed.
 - **iPad cannot find the server on Wi-Fi:** make sure both devices are on the same network, allow local-network access on iPad, and allow TCP/UDP port `24817` through the firewall. Linux discovery publishing also needs `avahi-publish-service`.
 - **USB connection does not work:** install/check `iproxy` (libimobiledevice). InkWand starts an `iproxy` tunnel best-effort (`local port = server port + 1` to device port), but can also use an existing tunnel.
