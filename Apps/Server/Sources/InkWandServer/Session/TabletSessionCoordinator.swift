@@ -12,6 +12,9 @@ final class TabletSessionCoordinator: @unchecked Sendable {
     }
 
     private let lock = NSLock()
+    /// Display setup shells out to the compositor and runs the streamer, so it must
+    /// never execute while `lock` is held (NSLock is not recursive).
+    private let displayControlQueue = DispatchQueue(label: "inkwand.display-control")
     private let mapper = TabletMapper()
     private let device: PenInputDevice
     private let padDevice: PadInputDevice
@@ -33,6 +36,10 @@ final class TabletSessionCoordinator: @unchecked Sendable {
     private var sampleTiming = PenSampleTimingDiagnostics()
     private var sessionIsActive = false
     private let kritaBridge: KritaPadBridge?
+    var displayStreamerForTesting: DisplayStreamer? { lock.withLock { displayStreamer } }
+    private var displayStreamer: DisplayStreamer?
+    var activeModeForTesting: DeviceMode { lock.withLock { activeMode } }
+    private var activeMode: DeviceMode = .graphicsTablet
 
     init(
         device: PenInputDevice,
@@ -76,6 +83,11 @@ final class TabletSessionCoordinator: @unchecked Sendable {
     func runSession(_ client: TabletClient, transport: String) -> Bool {
         var sessionID: UUID?
         var isAuthenticated = false
+        defer {
+            stopDisplayStreamLocked(reason: nil)
+            lock.lock()
+            lock.unlock()
+        }
 
         do {
             try client.readMessages { [weak self] message in
@@ -91,6 +103,7 @@ final class TabletSessionCoordinator: @unchecked Sendable {
 
                 if case let .hello(hello) = message, sessionID == nil {
                     sessionID = self.beginSession(deviceName: hello.deviceName, transport: transport)
+                    self.activateDisplayModeIfNeeded(hello: hello, client: client)
                 }
 
                 guard let activeSessionID = sessionID else {
@@ -100,7 +113,7 @@ final class TabletSessionCoordinator: @unchecked Sendable {
                     return
                 }
 
-                try self.handle(message, sessionID: activeSessionID, transport: transport)
+                try self.handle(message, sessionID: activeSessionID, transport: transport, client: client)
             }
         } catch {
             if verbose, sessionID != nil {
@@ -142,6 +155,7 @@ final class TabletSessionCoordinator: @unchecked Sendable {
         try? touchDevice.release(timestamp: 0)
         activeTool = nil
         kritaOwnsTool = false
+        activeMode = .graphicsTablet
         let sessionID = activeSessionID
         lock.unlock()
 
@@ -151,6 +165,7 @@ final class TabletSessionCoordinator: @unchecked Sendable {
     }
 
     private func endSession(_ sessionID: UUID) {
+        stopDisplayStreamLocked(reason: nil)
         lock.lock()
         guard sessionID == activeSessionID else {
             lock.unlock()
@@ -166,6 +181,7 @@ final class TabletSessionCoordinator: @unchecked Sendable {
         activeDeviceName = nil
         activeTool = nil
         kritaOwnsTool = false
+        activeMode = .graphicsTablet
         sessionIsActive = false
         lock.unlock()
 
@@ -173,7 +189,7 @@ final class TabletSessionCoordinator: @unchecked Sendable {
         onSessionStatusChanged?()
     }
 
-    private func handle(_ message: InkMessage, sessionID: UUID, transport: String) throws {
+    private func handle(_ message: InkMessage, sessionID: UUID, transport: String, client: TabletClient) throws {
         lock.lock()
         defer { lock.unlock() }
 
@@ -331,6 +347,29 @@ final class TabletSessionCoordinator: @unchecked Sendable {
             }
 
             try handleTouchFrame(touches)
+
+        case let .displayControl(control):
+            guard didReceiveHello else {
+                if verbose {
+                    ServerLog.info("ignoring \(transport) displayControl before hello")
+                }
+                return
+            }
+            guard activeMode == .graphicsDisplay else {
+                if verbose {
+                    ServerLog.info("ignoring displayControl in tablet mode")
+                }
+                return
+            }
+            // `handle` runs with the state lock held; display work locks
+            // independently and shells out, so it hops onto its own queue.
+            let coordinator = self
+            displayControlQueue.async { coordinator.handleDisplayControl(control, client: client) }
+
+        case .displayFrame, .displayStatus:
+            if verbose {
+                ServerLog.info("ignoring server-only display message from \(transport)")
+            }
         }
     }
 
@@ -422,6 +461,95 @@ final class TabletSessionCoordinator: @unchecked Sendable {
             "session input summary samples=\(inputCounters.samples) touches=\(inputCounters.touches) ignoredTouches=\(inputCounters.ignoredTouches) pads=\(inputCounters.pads) tools=\(inputCounters.tools) cancels=\(inputCounters.cancels)"
         )
         sampleTiming.logSummary(transport: activeTransport)
+    }
+
+    private func activateDisplayModeIfNeeded(hello: TabletHello, client: TabletClient) {
+        lock.lock()
+        activeMode = hello.mode
+        let mode = hello.mode
+        lock.unlock()
+
+        guard mode == .graphicsDisplay else {
+            return
+        }
+
+        let region = DisplayRegionResolver.resolve()
+        let status = DisplayStatus(
+            streaming: false,
+            sourceX: Double(region.x),
+            sourceY: Double(region.y),
+            sourceWidth: Double(region.width),
+            sourceHeight: Double(region.height),
+            message: "Bereit"
+        )
+        do {
+            try client.sendMessage(.displayStatus(status))
+        } catch {
+            ServerLog.info("display status send failed: \(error)")
+        }
+    }
+
+    private func handleDisplayControl(_ control: DisplayControl, client: TabletClient) {
+        let region = DisplayRegionResolver.resolve()
+        switch control.action {
+        case .start, .update:
+            let streamer = ensureDisplayStreamer(client: client)
+            if control.action == .start {
+                streamer.start(control: control)
+            } else {
+                streamer.update(control: control)
+                streamer.start(control: control)
+            }
+            let status = DisplayStatus(
+                streaming: true,
+                sourceX: Double(region.x),
+                sourceY: Double(region.y),
+                sourceWidth: Double(region.width),
+                sourceHeight: Double(region.height),
+                message: control.action == .start ? "Stream gestartet" : "Stream aktualisiert"
+            )
+            try? client.sendMessage(.displayStatus(status))
+        case .stop:
+            stopDisplayStreamLocked(reason: "client stop")
+            let status = DisplayStatus(
+                streaming: false,
+                sourceX: Double(region.x),
+                sourceY: Double(region.y),
+                sourceWidth: Double(region.width),
+                sourceHeight: Double(region.height),
+                message: "Stream gestoppt"
+            )
+            try? client.sendMessage(.displayStatus(status))
+        }
+    }
+
+    private func ensureDisplayStreamer(client: TabletClient) -> DisplayStreamer {
+        lock.lock()
+        if let displayStreamer {
+            lock.unlock()
+            return displayStreamer
+        }
+        let streamer = DisplayStreamer(
+            regionProvider: { DisplayRegionResolver.resolve() },
+            send: { [weak client] message in
+                guard let client else { return }
+                try client.sendMessage(message)
+            }
+        )
+        displayStreamer = streamer
+        lock.unlock()
+        return streamer
+    }
+
+    private func stopDisplayStreamLocked(reason: String?) {
+        lock.lock()
+        let streamer = displayStreamer
+        displayStreamer = nil
+        lock.unlock()
+        streamer?.stop()
+        if let reason, verbose {
+            ServerLog.info("display stream stop: \(reason)")
+        }
     }
 
 }
