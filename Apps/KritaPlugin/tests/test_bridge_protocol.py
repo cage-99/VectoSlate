@@ -19,10 +19,59 @@ def _install_stubs():
         def trigger(self):
             self.triggered += 1
 
+    class _Point:
+        def __init__(self, x, y):
+            self._x = x
+            self._y = y
+
+        def x(self):
+            return self._x
+
+        def y(self):
+            return self._y
+
+    class _Rect:
+        def __init__(self, x, y, width, height):
+            self._x = x
+            self._y = y
+
+        def topLeft(self):
+            return _Point(self._x, self._y)
+
+    class _Size:
+        def __init__(self, width, height):
+            self._width = width
+            self._height = height
+
+        def width(self):
+            return self._width
+
+        def height(self):
+            return self._height
+
+    class _Canvas:
+        """Canvas in a document view: top-left in view coords plus its size."""
+
+        def __init__(self, x=0, y=0, width=1920, height=1080):
+            self._x = x
+            self._y = y
+            self._width = width
+            self._height = height
+
+        def rect(self):
+            return _Rect(0, 0, self._width, self._height)
+
+        def mapToGlobal(self, point):
+            return _Point(point.x() + self._x, point.y() + self._y)
+
+        def size(self):
+            return _Size(self._width, self._height)
+
     class _View:
-        def __init__(self, eraser=False):
+        def __init__(self, eraser=False, canvas=None):
             self._eraser = eraser
             self.set_calls = []
+            self._canvas = canvas if canvas is not None else _Canvas()
 
         def eraserMode(self):
             return self._eraser
@@ -30,6 +79,9 @@ def _install_stubs():
         def setEraserMode(self, value):
             self.set_calls.append(value)
             self._eraser = value
+
+        def canvas(self):
+            return self._canvas
 
     class _Window:
         def __init__(self, view=None):
@@ -63,6 +115,8 @@ def _install_stubs():
     krita_mod._Action = _Action
     krita_mod._View = _View
     krita_mod._Window = _Window
+    krita_mod._Canvas = _Canvas
+    krita_mod._Point = _Point
 
     # --- PyQt6 stubs (preferred by bridge.py) ---
     pyqt6 = types.ModuleType("PyQt6")
@@ -160,6 +214,24 @@ if PLUGIN_DIR not in sys.path:
 import bridge  # noqa: E402
 
 
+class _FakeSocket:
+    """Minimal QTcpSocket stand-in that records what the bridge writes back."""
+
+    def __init__(self):
+        self.written = b""
+
+    def write(self, data):
+        self.written += bytes(data)
+
+    def flush(self):
+        pass
+
+    def response(self):
+        text = self.written.decode("utf-8", "replace")
+        lines = [line for line in text.split("\n") if line.strip()]
+        return json.loads(lines[-1]) if lines else None
+
+
 class BridgeProtocolTests(unittest.TestCase):
     def setUp(self):
         # Fresh Krita instance state per test.
@@ -167,9 +239,10 @@ class BridgeProtocolTests(unittest.TestCase):
         self.krita.actions = {}
         self.krita._window = KRITA._Window(view=KRITA._View(eraser=False))
         self.server = bridge.InkBridgeServer()
+        self.socket = _FakeSocket()
 
     def _handle(self, obj):
-        self.server._handle(json.dumps(obj).encode("utf-8"))
+        self.server._handle(self.socket, json.dumps(obj).encode("utf-8"))
 
     def _triggered(self, name):
         action = self.krita.actions.get(name)
@@ -242,12 +315,12 @@ class BridgeProtocolTests(unittest.TestCase):
 
     def test_malformed_json_is_ignored(self):
         # Should not raise.
-        self.server._handle(b"{not json")
+        self.server._handle(self.socket, b"{not json")
         for name in bridge.PAD_ACTIONS.values():
             self.assertEqual(self._triggered(name), 0)
 
     def test_non_object_message_is_ignored(self):
-        self.server._handle(b'"undo"')
+        self.server._handle(self.socket, b'"undo"')
         for name in bridge.PAD_ACTIONS.values():
             self.assertEqual(self._triggered(name), 0)
 
@@ -289,26 +362,37 @@ class BridgeProtocolTests(unittest.TestCase):
         self.assertEqual(parsed["width"], 1600)
         self.assertEqual(parsed["height"], 900)
 
-    def test_canvas_geometry_handler_if_present(self):
-        """If the plugin exposes a canvasGeometry handler, it must return the contract shape.
+    def test_canvas_geometry_handler_returns_contract_shape(self):
+        """The plugin answers canvasGeometry with one JSON line of integer bounds."""
+        self._handle({"action": "canvasGeometry"})
 
-        This test is forward-compatible: the current branch may not implement the
-        handler yet (other agent owns plugin implementation). When it does exist,
-        we validate its output; when it doesn't, we skip rather than fail.
-        """
-        handler = getattr(self.server, "_canvas_geometry", None)
-        if handler is None:
-            handler = getattr(self.server, "canvas_geometry", None)
-        if handler is None:
-            # Also accept a dispatch-style handler returning a dict.
-            # Try calling _handle and capturing a response if the server gains
-            # a response mechanism; otherwise skip.
-            self.skipTest("canvasGeometry handler not present on this branch")
-        result = handler()
-        self.assertIsInstance(result, dict)
-        self.assertEqual(set(result.keys()), {"x", "y", "width", "height"})
+        response = self.socket.response()
+        self.assertIsNotNone(response, "canvasGeometry must write a response line")
+        self.assertEqual(set(response.keys()), {"x", "y", "width", "height"})
         for key in ("x", "y", "width", "height"):
-            self.assertIsInstance(result[key], int)
+            self.assertIsInstance(response[key], int)
+        self.assertGreater(response["width"], 0)
+        self.assertGreater(response["height"], 0)
+
+    def test_canvas_geometry_reports_global_canvas_origin(self):
+        """Bounds are the canvas in global (screen) coordinates, not view coordinates."""
+        canvas = KRITA._Canvas(x=120, y=34, width=1600, height=900)
+        self.krita._window = KRITA._Window(view=KRITA._View(canvas=canvas))
+
+        self._handle({"action": "canvasGeometry"})
+
+        self.assertEqual(
+            self.socket.response(),
+            {"x": 120, "y": 34, "width": 1600, "height": 900},
+        )
+
+    def test_canvas_geometry_without_canvas_writes_nothing(self):
+        self.krita._window = KRITA._Window(view=KRITA._View())
+        self.krita._window.activeView()._canvas = None
+
+        self._handle({"action": "canvasGeometry"})
+
+        self.assertEqual(self.socket.written, b"")
 
 
 if __name__ == "__main__":
