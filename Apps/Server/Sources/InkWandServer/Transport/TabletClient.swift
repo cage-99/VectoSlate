@@ -25,6 +25,7 @@ final class TabletClient: @unchecked Sendable {
     private let port: UInt16
     private let verbose: Bool
     private var fd: SocketHandle = TabletClient.invalidSocket
+    private let sendLock = NSLock()
     var secureSession: SecureSession?
 
     #if os(Windows)
@@ -190,6 +191,8 @@ final class TabletClient: @unchecked Sendable {
             outgoing = message
         }
         let data = try JSONLineCodec.encode(outgoing)
+        sendLock.lock()
+        defer { sendLock.unlock() }
         try data.withUnsafeBytes { buffer in
             guard let baseAddress = buffer.baseAddress else { return }
             var sent = 0

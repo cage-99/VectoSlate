@@ -1,1 +1,1 @@
-public let inkWandProtocolVersion = 2
+public let inkWandProtocolVersion = 3

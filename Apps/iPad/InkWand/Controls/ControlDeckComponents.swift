@@ -144,6 +144,7 @@ struct ReadoutPanel: View {
 struct ControlOptionsPanel: View {
     @ObservedObject var connection: TabletConnection
     @Binding var mode: TabletConnectionMode
+    @Binding var deviceMode: DeviceMode
     @Binding var showsControls: Bool
     @Binding var controlsPosition: ControlsPosition
     @State private var showsComputerManager = false
@@ -158,6 +159,21 @@ struct ControlOptionsPanel: View {
                 Picker("Connection", selection: $mode) {
                     ForEach(TabletConnectionMode.allCases) { mode in
                         Label(mode.rawValue, systemImage: mode.symbolName)
+                            .tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
+
+            ControlOptionsRow(
+                title: "Modus",
+                subtitle: "Tablet oder Screen",
+                systemName: "rectangle.on.rectangle"
+            ) {
+                Picker("Modus", selection: $deviceMode) {
+                    ForEach(DeviceMode.allCases, id: \.self) { mode in
+                        Label(mode.title, systemImage: deviceModeSymbol(mode))
                             .tag(mode)
                     }
                 }
@@ -210,6 +226,15 @@ struct ControlOptionsPanel: View {
             return "Not selected"
         }
         return connection.trustedServerName(id: selectedServerID) ?? "Selected"
+    }
+
+    private func deviceModeSymbol(_ mode: DeviceMode) -> String {
+        switch mode {
+        case .graphicsTablet:
+            return "pencil.tip"
+        case .graphicsDisplay:
+            return "rectangle.on.rectangle"
+        }
     }
 }
 
