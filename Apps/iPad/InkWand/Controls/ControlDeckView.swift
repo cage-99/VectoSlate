@@ -204,6 +204,7 @@ struct ControlDeckView: View {
             ControlOptionsPanel(
                 connection: connection,
                 mode: $connection.mode,
+                deviceMode: $connection.deviceMode,
                 showsControls: $showsControls,
                 controlsPosition: $controlsPosition
             )

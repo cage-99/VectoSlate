@@ -15,6 +15,12 @@ final class PencilSurfaceView: UIView, UIPencilInteractionDelegate {
             setNeedsLayout()
         }
     }
+    var isDisplayMode = false {
+        didSet {
+            guard isDisplayMode != oldValue else { return }
+            applySurfaceAppearance()
+        }
+    }
     private let activeAreaLayer = CAShapeLayer()
     private let dotGridLayer = CAShapeLayer()
     private let trailContainerLayer = CALayer()
@@ -40,16 +46,11 @@ final class PencilSurfaceView: UIView, UIPencilInteractionDelegate {
     }
 
     private func configure() {
-        backgroundColor = .black
         isMultipleTouchEnabled = true
-        isOpaque = true
+        isOpaque = false
+        applySurfaceAppearance()
 
-        activeAreaLayer.fillColor = UIColor(white: 0.10, alpha: 1.0).cgColor
-        activeAreaLayer.strokeColor = UIColor(white: 0.18, alpha: 1.0).cgColor
-        activeAreaLayer.lineWidth = 1
         layer.addSublayer(activeAreaLayer)
-
-        dotGridLayer.fillColor = UIColor(white: 0.55, alpha: 0.22).cgColor
         layer.addSublayer(dotGridLayer)
 
         trailContainerLayer.masksToBounds = true
@@ -58,6 +59,24 @@ final class PencilSurfaceView: UIView, UIPencilInteractionDelegate {
         let pencilInteraction = UIPencilInteraction()
         pencilInteraction.delegate = self
         addInteraction(pencilInteraction)
+    }
+
+    private func applySurfaceAppearance() {
+        if isDisplayMode {
+            backgroundColor = .clear
+            isOpaque = false
+            activeAreaLayer.fillColor = UIColor.clear.cgColor
+            activeAreaLayer.strokeColor = UIColor.clear.cgColor
+            activeAreaLayer.lineWidth = 0
+            dotGridLayer.fillColor = UIColor.clear.cgColor
+        } else {
+            backgroundColor = .black
+            isOpaque = true
+            activeAreaLayer.fillColor = UIColor(white: 0.10, alpha: 1.0).cgColor
+            activeAreaLayer.strokeColor = UIColor(white: 0.18, alpha: 1.0).cgColor
+            activeAreaLayer.lineWidth = 1
+            dotGridLayer.fillColor = UIColor(white: 0.55, alpha: 0.22).cgColor
+        }
     }
 
     override func layoutSubviews() {

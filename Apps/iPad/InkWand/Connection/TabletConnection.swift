@@ -48,6 +48,10 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     @Published private(set) var lastTiltDegrees: Double = 0
     @Published private(set) var discoveredServers: [ServerAdvertisement] = []
     @Published private(set) var trustedServers: [TrustedPeer] = []
+    @Published private(set) var displayImage: UIImage?
+    @Published private(set) var displayStatus: DisplayStatus?
+    @Published private(set) var displayFrameCount: UInt64 = 0
+    @Published private(set) var displayFPS: Double = 0
     @Published var selectedServerID: String? {
         didSet {
             UserDefaults.standard.set(selectedServerID, forKey: Self.selectedServerDefaultsKey)
@@ -61,9 +65,17 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             restartTransports()
         }
     }
+    @Published var deviceMode: DeviceMode {
+        didSet {
+            guard oldValue != deviceMode else { return }
+            UserDefaults.standard.set(deviceMode.rawValue, forKey: Self.deviceModeDefaultsKey)
+            handleDeviceModeChange(from: oldValue)
+        }
+    }
 
     private static let modeDefaultsKey = "InkWand.ConnectionMode"
     private static let selectedServerDefaultsKey = "InkWand.SelectedServerID"
+    private static let deviceModeDefaultsKey = "inkwand.deviceMode"
 
     private let queue = DispatchQueue(label: "inkwand.tablet.connection", qos: .userInteractive)
     private let trustStore = TabletTrustStore()
@@ -92,10 +104,19 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     private let deviceName = "iPad"
     private let port: UInt16
 
+    private let displayDecodeQueue = DispatchQueue(label: "inkwand.tablet.display.decode", qos: .userInitiated)
+    private var isDecodingDisplayFrame = false
+    private var pendingDisplayFrame: DisplayFrame?
+    private var displayFrameCountInternal: UInt64 = 0
+    private var displayFPSWindowStart = Date()
+    private var displayFPSWindowFrames = 0
+
     init(port: UInt16 = 24817) {
         self.port = port
         let storedMode = UserDefaults.standard.string(forKey: Self.modeDefaultsKey)
         self.mode = storedMode.flatMap(TabletConnectionMode.init(rawValue:)) ?? .auto
+        let storedDeviceMode = UserDefaults.standard.string(forKey: Self.deviceModeDefaultsKey)
+        self.deviceMode = storedDeviceMode.flatMap(DeviceMode.init(rawValue:)) ?? .graphicsTablet
         self.selectedServerID = UserDefaults.standard.string(forKey: Self.selectedServerDefaultsKey)
         refreshTrustedServers()
         restartTransports()
@@ -154,6 +175,10 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
 
     func setMode(_ mode: TabletConnectionMode) {
         self.mode = mode
+    }
+
+    func setDeviceMode(_ mode: DeviceMode) {
+        self.deviceMode = mode
     }
 
     func selectServer(_ server: ServerAdvertisement) {
@@ -654,11 +679,17 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
         guard let current = connection else {
             isWiFiConnecting = false
             publishIdleState()
+            clearDisplayState()
             return
         }
 
         if let staleConnection, current !== staleConnection {
             return
+        }
+
+        if deviceMode == .graphicsDisplay {
+            // Best effort: ask server to stop streaming before tearing down.
+            try? sendEncodedMessage(.displayControl(.stopControl), over: current)
         }
 
         connection = nil
@@ -673,7 +704,19 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
         connectionTimeoutWorkItem?.cancel()
         connectionTimeoutWorkItem = nil
         current.cancel()
+        clearDisplayState()
         publishIdleState()
+    }
+
+    private func sendEncodedMessage(_ message: InkMessage, over connection: NWConnection) throws {
+        let data = try JSONLineCodec.encode(message)
+        let outgoing: Data
+        if let secureSession, message.shouldEncryptOnWire {
+            outgoing = try JSONLineCodec.encode(.encrypted(secureSession.encrypt(message)))
+        } else {
+            outgoing = data
+        }
+        connection.send(content: outgoing, completion: .contentProcessed { _ in })
     }
 
     private func publishIdleState() {
@@ -924,6 +967,14 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             sendHello()
             publishState(.connected, detail: "")
 
+        case let .displayFrame(frame):
+            handleDisplayFrame(frame)
+
+        case let .displayStatus(status):
+            DispatchQueue.main.async {
+                self.displayStatus = status
+            }
+
         default:
             break
         }
@@ -945,11 +996,18 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
                     protocolVersion: inkWandProtocolVersion,
                     canvasWidth: Double(canvasSize.width),
                     canvasHeight: Double(canvasSize.height),
-                    deviceName: deviceName
+                    deviceName: deviceName,
+                    mode: deviceMode
                 )
             )
         )
         sendMessage(.tool(currentTool))
+        if deviceMode == .graphicsDisplay {
+            sendMessage(.displayControl(DisplayControl(action: .start)))
+        } else {
+            // Best-effort stop in case a previous session left streaming active.
+            sendMessage(.displayControl(.stopControl))
+        }
     }
 
     private func sendMessage(_ message: InkMessage) {
@@ -993,6 +1051,93 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             }
             if let detail {
                 self.detail = detail
+            }
+        }
+    }
+
+    private func handleDeviceModeChange(from oldMode: DeviceMode) {
+        queue.async {
+            guard self.isPreflightComplete, self.connection != nil else {
+                if self.deviceMode == .graphicsTablet {
+                    self.clearDisplayState()
+                }
+                return
+            }
+            switch self.deviceMode {
+            case .graphicsDisplay:
+                self.sendHello()
+            case .graphicsTablet:
+                self.sendMessage(.displayControl(.stopControl))
+                self.clearDisplayState()
+            }
+        }
+    }
+
+    private func clearDisplayState() {
+        queue.async {
+            self.pendingDisplayFrame = nil
+            self.isDecodingDisplayFrame = false
+            self.displayFrameCountInternal = 0
+            self.displayFPSWindowStart = Date()
+            self.displayFPSWindowFrames = 0
+        }
+        DispatchQueue.main.async {
+            self.displayImage = nil
+            self.displayStatus = nil
+            self.displayFrameCount = 0
+            self.displayFPS = 0
+        }
+    }
+
+    private func handleDisplayFrame(_ frame: DisplayFrame) {
+        queue.async {
+            guard self.deviceMode == .graphicsDisplay else { return }
+            // Latest-frame-wins: keep only the newest pending frame while decoding.
+            self.pendingDisplayFrame = frame
+            guard !self.isDecodingDisplayFrame else { return }
+            self.isDecodingDisplayFrame = true
+            self.decodeNextDisplayFrame()
+        }
+    }
+
+    private func decodeNextDisplayFrame() {
+        queue.async { [self] in
+            guard let frame = pendingDisplayFrame else {
+                isDecodingDisplayFrame = false
+                return
+            }
+            pendingDisplayFrame = nil
+            let jpeg = frame.jpeg
+            let sequence = frame.sequence
+            displayDecodeQueue.async { [weak self] in
+                guard let self else { return }
+                let image = UIImage(data: jpeg)
+                self.queue.async { [self] in
+                    if let image {
+                        displayFrameCountInternal &+= 1
+                        displayFPSWindowFrames += 1
+                        let now = Date()
+                        let elapsed = now.timeIntervalSince(displayFPSWindowStart)
+                        var fps = displayFPS
+                        if elapsed >= 1.0 {
+                            fps = Double(displayFPSWindowFrames) / elapsed
+                            displayFPSWindowStart = now
+                            displayFPSWindowFrames = 0
+                        }
+                        let count = displayFrameCountInternal
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self else { return }
+                            self.displayImage = image
+                            self.displayFrameCount = count
+                            if elapsed >= 1.0 {
+                                self.displayFPS = fps
+                            }
+                        }
+                    }
+                    // Drop frame if decode failed; keep going.
+                    _ = sequence
+                    decodeNextDisplayFrame()
+                }
             }
         }
     }
