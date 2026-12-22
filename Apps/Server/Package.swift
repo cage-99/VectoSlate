@@ -17,11 +17,10 @@ var targetDependencies: [Target.Dependency] = [
 ]
 
 #if compiler(>=6.0)
-    dependencies.append(
-        .package(
-            url: "https://github.com/moreSwift/swift-bundler",
-            revision: "496c0638dc2c6750c7873832a08c36c74631aed4"
-        )
+dependencies.append(
+    .package(
+        url: "https://github.com/moreSwift/swift-bundler",
+        revision: "496c0638dc2c6750c7873832a08c36c74631aed4"
     )
     targetDependencies.append(
         .product(
@@ -33,25 +32,25 @@ var targetDependencies: [Target.Dependency] = [
 #endif
 
 let package = Package(
-    name: "InkWandServerApp",
+    name: "VectoSlateServerApp",
     platforms: [
         .macOS(.v15),
     ],
     products: [
         .executable(
-            name: "InkWandServer",
-            targets: ["InkWandServer"]
+            name: "VectoSlate",
+            targets: ["VectoSlate"]
         ),
     ],
     dependencies: dependencies,
     targets: [
         .executableTarget(
-            name: "InkWandServer",
+            name: "VectoSlate",
             dependencies: targetDependencies
         ),
         .testTarget(
-            name: "InkWandServerTests",
-            dependencies: ["InkWandServer"]
+            name: "VectoSlateTests",
+            dependencies: ["VectoSlate"]
         ),
     ]
 )
