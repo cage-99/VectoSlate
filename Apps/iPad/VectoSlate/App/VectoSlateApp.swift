@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct InkWandApp: App {
+struct VectoSlateApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()

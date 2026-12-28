@@ -1,5 +1,5 @@
 version: 1
-bundleID: app.inkwand.InkWand
-product: InkWand
+bundleID: app.vectoslate
+product: VectoSlate
 infoPath: xtool-Info.plist
 iconPath: Assets/AppIcon.png

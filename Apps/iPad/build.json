@@ -3,10 +3,10 @@
     "built": true,
     "configuration": "Debug",
     "destination": "generic/platform=iOS",
-    "durationMs": 10850,
+    "durationMs": 1501,
     "errors": 0,
-    "productPath": "/Users/kage/builds/InkWand/Build/Products/Debug-iphoneos/InkWand.app",
-    "scheme": "InkWand",
+    "productPath": "/home/kage/builds/VectoSlate/Build/Products/Debug-iphoneos/VectoSlate.app",
+    "scheme": "VectoSlate",
     "warnings": 0
   },
   "ok": true,

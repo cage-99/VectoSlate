@@ -3,9 +3,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-ROOT_DIR="$(cd ../.. && pwd)"
+ROOT_DIR="$(pwd)"
 RELEASE_DIR="$ROOT_DIR/Release-linux-x86_64"
-BINARY=".build/release/InkWandServer"
+BINARY=".build/release/VectoSlate"
+
+cd "$ROOT_DIR/Apps/Server"
 
 echo "==> Checking Linux build prerequisites..."
 missing=0
@@ -30,10 +32,10 @@ if [ "$missing" -ne 0 ]; then
     exit 1
 fi
 
-echo "==> Building InkWandServer (release)..."
+echo "==> Building VectoSlate (release)..."
 # --product is important: without it SwiftPM also builds WinUIBackend, which
 # cannot compile on Linux.
-swift build -c release --product InkWandServer
+swift build -c release --product VectoSlate
 
 if [ ! -x "$BINARY" ]; then
     echo "Build finished but binary not found at: $BINARY" >&2
@@ -42,8 +44,9 @@ fi
 
 echo "==> Copying to $RELEASE_DIR..."
 mkdir -p "$RELEASE_DIR"
-cp "$BINARY" "$RELEASE_DIR/InkWandServer"
-chmod +x "$RELEASE_DIR/InkWandServer"
+rm -f "$RELEASE_DIR/VectoSlate"
+cp "$BINARY" "$RELEASE_DIR/VectoSlate"
+chmod +x "$RELEASE_DIR/VectoSlate"
 
 echo "==> Optional runtime checks..."
 if [ ! -e /dev/uinput ]; then
@@ -62,6 +65,12 @@ if ! command -v avahi-publish-service >/dev/null 2>&1; then
     echo "Warning: avahi-publish-service not found — Wi-Fi discovery may not work." >&2
 fi
 
+# Automatically restart usbmuxd service on Linux (needed for USB mode)
+if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet usbmuxd 2>/dev/null; then
+    echo "==> Restarting usbmuxd service..."
+    sudo systemctl restart usbmuxd 2>/dev/null || echo "Warning: Could not restart usbmuxd (may need root)" >&2
+fi
+
 echo ""
 echo "Done. Run the server with:"
-echo "  $RELEASE_DIR/InkWandServer"
+echo "  $RELEASE_DIR/VectoSlate"

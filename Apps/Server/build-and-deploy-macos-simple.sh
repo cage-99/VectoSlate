@@ -3,12 +3,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-APP_NAME="InkWandServer"
+APP_NAME="VectoSlate"
 APP_BUNDLE="${APP_NAME}.app"
 DEST_APP="/Applications/${APP_BUNDLE}"
 
 echo "==> Building (release)..."
-swift build -c release --product InkWandServer
+swift build -c release --product VectoSlate
 
 echo "==> Creating ${APP_BUNDLE}..."
 rm -rf "$APP_BUNDLE"
@@ -21,13 +21,13 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'PLIST'
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>InkWandServer</string>
+    <string>VectoSlate</string>
     <key>CFBundleIdentifier</key>
-    <string>app.inkwand.server</string>
+    <string>app.vectoslate.server</string>
     <key>CFBundleName</key>
-    <string>InkWandServer</string>
+    <string>VectoSlate Server</string>
     <key>CFBundleDisplayName</key>
-    <string>InkWand Server</string>
+    <string>VectoSlate Server</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -36,17 +36,19 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'PLIST'
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
+    <key>CFBundleIconFile</key>
+    <string></string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSInputMonitoringUsageDescription</key>
-    <string>InkWand posts tablet input events so your iPad can act as a pressure-sensitive drawing tablet.</string>
+    <string>VectoSlate posts tablet input events so your iPad can act as a pressure-sensitive drawing tablet.</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>InkWand mirrors this Mac's screen to your iPad when graphics-screen mode is active.</string>
+    <string>VectoSlate mirrors this Mac's screen to your iPad when graphics-screen mode is active.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>InkWand uses the local network so iPads can discover and connect to this Mac.</string>
+    <string>VectoSlate uses the local network so iPads can discover and connect to this Mac.</string>
     <key>NSBonjourServices</key>
     <array>
-        <string>_inkwand._tcp</string>
+        <string>_vectoslate._tcp</string>
     </array>
 </dict>
 </plist>

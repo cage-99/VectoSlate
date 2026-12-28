@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-APP_NAME="InkWandServer"
+APP_NAME="VectoSlate"
 BUNDLE_PATH=".build/bundler/apps/${APP_NAME}/${APP_NAME}.app"
 DEST_APP="/Applications/${APP_NAME}.app"
 
