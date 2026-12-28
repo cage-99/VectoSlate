@@ -104,10 +104,16 @@ final class InkWandServerRuntime: @unchecked Sendable {
             ServerLog.info("Keyboard layout for pad bindings: \(keyboardLayout.rawValue)")
             let bindingStore = try PadBindingStore(url: paths.bindingStoreURL, detectedLayout: keyboardLayout)
             let kritaBridge = KritaPadBridge()
+            let tahoma2dBridge = Tahoma2DPadBridge()
             if let kritaBridge {
                 ServerLog.info("Krita pad plugin bridge: \(KritaPadBridge.host):\(kritaBridge.portNumber)")
             } else {
                 ServerLog.info("Krita pad plugin bridge disabled (INKWAND_KRITA_BRIDGE=0)")
+            }
+            if let tahoma2dBridge {
+                ServerLog.info("Tahoma2D pad plugin bridge: \(Tahoma2DPadBridge.host):\(tahoma2dBridge.portNumber)")
+            } else {
+                ServerLog.info("Tahoma2D pad plugin bridge disabled (INKWAND_TAHOMA2D_BRIDGE=0)")
             }
             let mapper = TabletMapper()
             let inputDevices = try Self.makeInputDevices(mapper: mapper, bindingStore: bindingStore, verbose: verbose)
@@ -118,6 +124,7 @@ final class InkWandServerRuntime: @unchecked Sendable {
                 inputMapper: inputDevices.mapper,
                 authenticator: sessionAuthenticator,
                 kritaBridge: kritaBridge,
+                tahoma2dBridge: tahoma2dBridge,
                 verbose: verbose
             )
             sessionCoordinator.onSessionStatusChanged = { [weak self] in

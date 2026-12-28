@@ -36,6 +36,9 @@ final class TabletSessionCoordinator: @unchecked Sendable {
     private var sampleTiming = PenSampleTimingDiagnostics()
     private var sessionIsActive = false
     private let kritaBridge: KritaPadBridge?
+    private let tahoma2dBridge: Tahoma2DPadBridge?
+    /// Letzte erfolgreich verwendete Brücke, für automatisches Umschalten zwischengespeichert.
+    private var lastSuccessfulBridge: LastBridge = .none
     var displayStreamerForTesting: DisplayStreamer? { lock.withLock { displayStreamer } }
     private var displayStreamer: DisplayStreamer?
     var activeModeForTesting: DeviceMode { lock.withLock { activeMode } }
@@ -48,6 +51,7 @@ final class TabletSessionCoordinator: @unchecked Sendable {
         inputMapper: DesktopInputMapper,
         authenticator: TabletSessionAuthenticator,
         kritaBridge: KritaPadBridge? = nil,
+        tahoma2dBridge: Tahoma2DPadBridge? = nil,
         verbose: Bool
     ) {
         self.device = device
@@ -56,6 +60,7 @@ final class TabletSessionCoordinator: @unchecked Sendable {
         self.inputMapper = inputMapper
         self.authenticator = authenticator
         self.kritaBridge = kritaBridge
+        self.tahoma2dBridge = tahoma2dBridge
         self.verbose = verbose
     }
 
@@ -308,22 +313,22 @@ final class TabletSessionCoordinator: @unchecked Sendable {
             }
 
             try touchDevice.release(timestamp: 0)
-            let deliveredByPlugin = kritaBridge?.send(.tool(tool)) ?? false
-            if deliveredByPlugin {
+            let deliveredByBridge = sendToolCommand(tool)
+            if deliveredByBridge {
                 // Krita sets its eraser mode; pin the virtual stylus to the pen tip so
                 // the two mechanisms never own the same switch.
                 try device.switchTool(to: .pen, timestamp: 0)
             } else {
                 try device.switchTool(to: tool, timestamp: 0)
             }
-            kritaOwnsTool = deliveredByPlugin
+            kritaOwnsTool = deliveredByBridge
             activeTool = tool
             inputCounters.tools += 1
 
-            logInputEvent("tool \(tool.rawValue) via \(deliveredByPlugin ? "krita-plugin" : "virtual-stylus") transport=\(activeTransport)")
+            logInputEvent("tool \(tool.rawValue) via \(bridgeName(deliveredByBridge: deliveredByBridge)) transport=\(activeTransport)")
 
             if verbose {
-                ServerLog.info("tool \(tool.rawValue) via \(deliveredByPlugin ? "krita-plugin" : "virtual-stylus") transport=\(activeTransport)")
+                ServerLog.info("tool \(tool.rawValue) via \(bridgeName(deliveredByBridge: deliveredByBridge)) transport=\(activeTransport)")
             }
 
         case let .pad(action):
@@ -335,15 +340,15 @@ final class TabletSessionCoordinator: @unchecked Sendable {
             }
 
             try prepareForPadAction(action)
-            let deliveredByPlugin = kritaBridge?.send(.pad(action)) ?? false
-            if !deliveredByPlugin {
+            let deliveredByBridge = sendPadCommand(action)
+            if !deliveredByBridge {
                 try padDevice.emit(action)
             }
             inputCounters.pads += 1
-            logInputEvent("pad \(action.rawValue) via \(deliveredByPlugin ? "krita-plugin" : "virtual-keys") transport=\(activeTransport)")
+            logInputEvent("pad \(action.rawValue) via \(bridgeName(deliveredByBridge: deliveredByBridge)) transport=\(activeTransport)")
 
             if verbose {
-                ServerLog.info("pad \(action.rawValue) via \(deliveredByPlugin ? "krita-plugin" : "virtual-keys") transport=\(activeTransport)")
+                ServerLog.info("pad \(action.rawValue) via \(bridgeName(deliveredByBridge: deliveredByBridge)) transport=\(activeTransport)")
             }
 
         case let .touchFrame(touches):
@@ -584,6 +589,54 @@ final class TabletSessionCoordinator: @unchecked Sendable {
         streamer?.stop()
         if let reason, verbose {
             ServerLog.info("display stream stop: \(reason)")
+        }
+    }
+
+    // MARK: - Automatic bridge switching
+
+    /// Which bridge last successfully delivered a command.
+    private enum LastBridge {
+        case none, krita, tahoma2d
+    }
+
+    /// Tries Krita first, falls back to Tahoma2D. Remembers the last successful
+    /// bridge so repeated pad presses don't probe the dead one every time.
+    private func sendToolCommand(_ tool: PencilTool) -> Bool {
+        if lastSuccessfulBridge == .krita, let kritaBridge {
+            if kritaBridge.send(.tool(tool)) { return true }
+            lastSuccessfulBridge = .none
+        }
+        if let tahoma2dBridge {
+            if tahoma2dBridge.send(.tool(tool)) { lastSuccessfulBridge = .tahoma2d; return true }
+        }
+        if lastSuccessfulBridge == .none, let kritaBridge {
+            if kritaBridge.send(.tool(tool)) { lastSuccessfulBridge = .krita; return true }
+        }
+        lastSuccessfulBridge = .none
+        return false
+    }
+
+    private func sendPadCommand(_ action: PadAction) -> Bool {
+        if lastSuccessfulBridge == .krita, let kritaBridge {
+            if kritaBridge.send(.pad(action)) { return true }
+            lastSuccessfulBridge = .none
+        }
+        if let tahoma2dBridge {
+            if tahoma2dBridge.send(.pad(action)) { lastSuccessfulBridge = .tahoma2d; return true }
+        }
+        if lastSuccessfulBridge == .none, let kritaBridge {
+            if kritaBridge.send(.pad(action)) { lastSuccessfulBridge = .krita; return true }
+        }
+        lastSuccessfulBridge = .none
+        return false
+    }
+
+    private func bridgeName(deliveredByBridge: Bool) -> String {
+        guard deliveredByBridge else { return "virtual-keys" }
+        switch lastSuccessfulBridge {
+        case .krita: return "krita-plugin"
+        case .tahoma2d: return "tahoma2d-bridge"
+        case .none: return "unknown"
         }
     }
 
