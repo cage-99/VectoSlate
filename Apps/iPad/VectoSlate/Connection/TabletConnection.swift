@@ -196,6 +196,16 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     }
 
     func connectToServer(_ server: ServerAdvertisement) {
+        // USB is server-initiated: the iPad listens and the computer connects
+        // through the iproxy tunnel. Selecting a server only records which
+        // computer to expect; tapping does not open a connection from the iPad.
+        if mode == .usb {
+            self.isPersistingSelectedServerWithoutRestart = true
+            self.selectedServerID = trustedPeer(for: server)?.peerID ?? server.serverID
+            self.isPersistingSelectedServerWithoutRestart = false
+            publishState(.waiting, transport: "None", detail: "Waiting for \(server.name) over USB …")
+            return
+        }
         selectedServerID = trustedPeer(for: server)?.peerID ?? server.serverID
     }
 
@@ -414,7 +424,7 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
                     self.usbListenerFailureCount = 0
                     if self.connection == nil, self.activeTransport == nil {
                         let detail = self.mode == .usb
-                            ? "USB ready (run iproxy \(self.port) \(self.port) on Mac)"
+                            ? "USB ready (run iproxy \(self.port + 1):\(self.port) on Mac)"
                             : "USB ready"
                         self.publishState(.waiting, transport: "None", detail: detail)
                     }

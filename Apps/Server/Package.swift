@@ -22,13 +22,14 @@ dependencies.append(
         url: "https://github.com/moreSwift/swift-bundler",
         revision: "496c0638dc2c6750c7873832a08c36c74631aed4"
     )
-    targetDependencies.append(
-        .product(
-            name: "SwiftBundlerRuntime",
-            package: "swift-bundler",
-            condition: .when(platforms: [.linux, .macOS, .windows])
-        )
+)
+targetDependencies.append(
+    .product(
+        name: "SwiftBundlerRuntime",
+        package: "swift-bundler",
+        condition: .when(platforms: [.linux, .macOS, .windows])
     )
+)
 #endif
 
 let package = Package(

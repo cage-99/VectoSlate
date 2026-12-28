@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>InkWand</string>
+	<string>VectoSlate</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -22,10 +22,10 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_inkwand._tcp</string>
+		<string>_vectoslate._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>InkWand searches for the InkWand server on your local network.</string>
+	<string>VectoSlate searches for the VectoSlate server on your local network.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIRequiredDeviceCapabilities</key>

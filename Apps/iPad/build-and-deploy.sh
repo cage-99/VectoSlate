@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 
 sweetpad build --project VectoSlate.xcodeproj --scheme VectoSlate \
   --destination 'generic/platform=iOS' --json --non-interactive \
-  -- -derivedDataPath "$HOME/builds/VectoSlate" -allowProvisioningUpdates > build.json
+  -- -derivedDataPath "$HOME/builds/VectoSlate" > build.json
 
 if python3 -c 'import json, sys; sys.exit(0 if json.load(open("build.json")).get("ok") else 1)'; then
   app_path="$(python3 -c 'import json; print(json.load(open("build.json"))["data"]["productPath"])')"

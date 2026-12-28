@@ -180,6 +180,8 @@ private struct GuidedConnectionView: View {
     private var subtitle: String {
         if connection.state == .pairing {
             L("InkWand Server is showing a request. Accept it on your computer to authorize this iPad.")
+        } else if connection.mode == .usb && connection.discoveredServers.isEmpty {
+            L("Connect the iPad via USB and run iproxy on the computer. The server connects automatically.")
         } else if connection.discoveredServers.isEmpty {
             L("Make sure your iPad and computer are on the same Wi-Fi network, then keep InkWand Server open.")
         } else {
@@ -190,12 +192,20 @@ private struct GuidedConnectionView: View {
     private var serverList: some View {
         VStack(spacing: 10) {
             if connection.discoveredServers.isEmpty {
-                VStack(spacing: 10) {
-                    ProgressView()
-                    Text(L("Looking for InkWand Server..."))
-                        .foregroundStyle(.white.opacity(0.72))
+                if connection.mode == .usb {
+                    VStack(spacing: 10) {
+                        Text("Waiting for InkWand Server over USB …")
+                            .foregroundStyle(.white.opacity(0.72))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 140)
+                } else {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text(L("Looking for InkWand Server..."))
+                            .foregroundStyle(.white.opacity(0.72))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 140)
                 }
-                .frame(maxWidth: .infinity, minHeight: 140)
             } else {
                 ForEach(connection.discoveredServers) { server in
                     Button {

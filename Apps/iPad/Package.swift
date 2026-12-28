@@ -3,15 +3,15 @@
 import PackageDescription
 
 let package = Package(
-    name: "InkWandIPad",
+    name: "VectoSlateIPad",
     defaultLocalization: "en",
     platforms: [
         .iOS("17.0"),
     ],
     products: [
         .library(
-            name: "InkWand",
-            targets: ["InkWand"]
+            name: "VectoSlate",
+            targets: ["VectoSlate"]
         ),
     ],
     dependencies: [
@@ -19,11 +19,11 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "InkWand",
+            name: "VectoSlate",
             dependencies: [
                 .product(name: "InkWandCore", package: "InkWandCore"),
             ],
-            path: "InkWand",
+            path: "VectoSlate",
             exclude: ["Info.plist", "Assets.xcassets"],
             resources: [
                 .process("Resources"),
