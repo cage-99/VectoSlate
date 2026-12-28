@@ -2,15 +2,15 @@
 
 Tahoma2D has no Python/D-Bus plugin API, so this external Python bridge
 speaks the InkWand JSON protocol on TCP and drives Tahoma2D via xdotool
-key injection on the Tahoma2D window.
+or wtype key injection on the Tahoma2D window.
 
 Protocol: one JSON object per line, UTF-8, then the connection closes.
   {"action":"undo"}      -> Ctrl+Z
   {"action":"redo"}      -> Ctrl+Y
-  {"action":"brushSmaller"} -> I   (decrease brush size)
-  {"action":"brushLarger"}  -> U   (increase brush size)
-  {"action":"opacityLower"} -> Alt+1   (toggle opacity check)
-  {"action":"opacityHigher"} -> Alt+1  (toggle opacity check)
+  {"action":"brushSmaller"} -> u   (decrease brush size)
+  {"action":"brushLarger"}  -> i   (increase brush size)
+  {"action":"opacityLower"} -> not available
+  {"action":"opacityHigher"} -> not available
   {"action":"tool","tool":"pen"}    -> B (switch to Brush/Pen tool)
   {"action":"tool","tool":"eraser"} -> E (switch to Eraser tool)
 """
@@ -25,14 +25,14 @@ HOST = "127.0.0.1"
 DEFAULT_PORT = 24820
 PORT_ENV = "INKWAND_TAHOMA2D_BRIDGE_PORT"
 
-# Pad action -> key(s) sent to Tahoma2D via xdotool.
+# Pad action -> key(s) sent to Tahoma2D via xdotool / wtype.
 PAD_ACTIONS = {
     "undo": ["ctrl+z"],
     "redo": ["ctrl+y"],
-    "brushSmaller": ["i"],   # decrease max brush thickness
-    "brushLarger": ["u"],    # increase max brush thickness
-    "opacityLower": ["alt+1"],   # toggle opacity check mode
-    "opacityHigher": ["alt+1"],  # toggle opacity check mode (same toggle)
+    "brushSmaller": ["u"],   # decrease max brush thickness (U key)
+    "brushLarger": ["i"],    # increase max brush thickness (I key)
+    "opacityLower": None,    # not available as shortcut in Tahoma2D
+    "opacityHigher": None,   # not available as shortcut in Tahoma2D
 }
 
 # Tool name -> key(s).
@@ -70,7 +70,7 @@ def _configured_port():
 
 
 def find_tahoma2d_window():
-    """Return the Tahoma2D window id, or None if not found."""
+    """Return a window id we can try sending keys to, or None if not found."""
     try:
         result = subprocess.run(
             ["xdotool", "search", "--name", "Tahoma2D"],
@@ -87,24 +87,38 @@ def find_tahoma2d_window():
 def send_keys(keys):
     """Send a key sequence to the Tahoma2D window.
 
-    keys is a list like ["ctrl", "z"] or ["i"]. Multi-key sequences are
-    passed as "--key" chains to xdotool's "key --clearmodifiers".
+    Tries xdotool first (X11/XWayland), then wtype (native Wayland).
+    Falls back to whichever works.
     """
     if not keys:
         return
-    wid = find_tahoma2d_window()
-    if wid is None:
-        log("tahoma2d window not found; cannot send keys: {}".format(keys))
-        return
-    # Build xdotool command: key --window <wid> --clearmodifiers ctrl+z
     flat = "+".join(keys)
+
+    # 1. Try xdotool (X11 / XWayland)
     try:
         subprocess.run(
-            ["xdotool", "key", "--window", wid, "--clearmodifiers", flat],
+            ["xdotool", "key", flat],
             check=True,
+            capture_output=True, text=True,
         )
-    except (FileNotFoundError, subprocess.CalledProcessError) as exc:
-        log("xdotool failed for {}: {}".format(keys, exc))
+        log("xdotool sent keys: {}".format(flat))
+        return
+    except Exception as exc1:
+        log("xdotool failed for {}: {}".format(keys, exc1))
+
+    # 2. Try wtype (native Wayland)
+    try:
+        subprocess.run(
+            ["wtype", flat],
+            check=True,
+            capture_output=True, text=True,
+        )
+        log("wtype sent keys: {}".format(flat))
+        return
+    except Exception as exc2:
+        log("wtype failed for {}: {}".format(keys, exc2))
+
+    log("failed to send keys {}: xdotool and wtype both errored".format(keys))
 
 
 def handle_action(action_obj):

@@ -1,6 +1,13 @@
 import SwiftUI
 import InkWandCore
 
+enum TargetApp: String, CaseIterable, Codable, Identifiable {
+    case krita = "Krita"
+    case tahoma2d = "Tahoma2D"
+
+    var id: String { rawValue }
+}
+
 struct ControlDeckView: View {
     @ObservedObject var connection: TabletConnection
     @Binding var showsControls: Bool
@@ -8,6 +15,7 @@ struct ControlDeckView: View {
     @State private var showsOptions = false
     @State private var revealsControls = true
     @State private var controlsRevealTask: Task<Void, Never>?
+    @AppStorage("inkwand.targetApp") private var targetApp: TargetApp = .krita
 
     private let controlItems = ControlDeckItem.allCases
 
@@ -137,6 +145,16 @@ struct ControlDeckView: View {
                 decrementAction: .opacityLower,
                 incrementAction: .opacityHigher
             )
+            .disabled(targetApp == .tahoma2d)
+            .opacity(targetApp == .tahoma2d ? 0.45 : 1.0)
+            .overlay(
+                Group {
+                    if targetApp == .tahoma2d {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(.white.opacity(0.35), lineWidth: 1)
+                    }
+                }
+            )
         }
     }
 
@@ -206,7 +224,8 @@ struct ControlDeckView: View {
                 mode: $connection.mode,
                 deviceMode: $connection.deviceMode,
                 showsControls: $showsControls,
-                controlsPosition: $controlsPosition
+                controlsPosition: $controlsPosition,
+                targetApp: $targetApp
             )
             .presentationCompactAdaptation(.popover)
         }

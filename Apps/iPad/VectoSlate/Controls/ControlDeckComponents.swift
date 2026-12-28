@@ -149,6 +149,7 @@ struct ControlOptionsPanel: View {
     @Binding var deviceMode: DeviceMode
     @Binding var showsControls: Bool
     @Binding var controlsPosition: ControlsPosition
+    @Binding var targetApp: TargetApp
     @ObservedObject private var language = LanguageStore.shared
     @State private var showsComputerManager = false
 
@@ -212,6 +213,21 @@ struct ControlOptionsPanel: View {
                     ForEach(ControlsPosition.allCases) { position in
                         Label(position.localizedTitle, systemImage: position.symbolName)
                             .tag(position)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
+
+            ControlOptionsRow(
+                title: L("Target App"),
+                subtitle: targetApp.rawValue,
+                systemName: targetApp == .tahoma2d ? "eyedropper" : "paintbrush"
+            ) {
+                Picker(L("Target App"), selection: $targetApp) {
+                    ForEach(TargetApp.allCases) { app in
+                        Label(app.rawValue, systemImage: app == .tahoma2d ? "eyedropper" : "paintbrush")
+                            .tag(app)
                     }
                 }
                 .labelsHidden()
