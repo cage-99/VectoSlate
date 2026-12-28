@@ -601,7 +601,16 @@ final class TabletSessionCoordinator: @unchecked Sendable {
 
     /// Tries Krita first, falls back to Tahoma2D. Remembers the last successful
     /// bridge so repeated pad presses don't probe the dead one every time.
+    ///
+    /// When Tahoma2D was the last successful bridge we never fall back to virtual
+    /// keys: Tahoma2D has no virtual-key fallback for pad actions, and sending
+    /// Krita's `[`/`]`/`Ctrl+Shift+Z` would type garbage into the canvas.
     private func sendToolCommand(_ tool: PencilTool) -> Bool {
+        if lastSuccessfulBridge == .tahoma2d, let tahoma2dBridge {
+            if tahoma2dBridge.send(.tool(tool)) { return true }
+            lastSuccessfulBridge = .none
+            return false
+        }
         if lastSuccessfulBridge == .krita, let kritaBridge {
             if kritaBridge.send(.tool(tool)) { return true }
             lastSuccessfulBridge = .none
@@ -617,6 +626,11 @@ final class TabletSessionCoordinator: @unchecked Sendable {
     }
 
     private func sendPadCommand(_ action: PadAction) -> Bool {
+        if lastSuccessfulBridge == .tahoma2d, let tahoma2dBridge {
+            if tahoma2dBridge.send(.pad(action)) { return true }
+            lastSuccessfulBridge = .none
+            return false
+        }
         if lastSuccessfulBridge == .krita, let kritaBridge {
             if kritaBridge.send(.pad(action)) { return true }
             lastSuccessfulBridge = .none
