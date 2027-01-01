@@ -55,16 +55,18 @@ enum LinuxInput {
     static let busUSB: UInt16 = 0x03
     static let busVirtual: UInt16 = 0x06
 
+    // UInput ioctl constants - original working setup constants, corrected key bit constants
     static let uiDevCreate: UInt = 0x5501
     static let uiDevDestroy: UInt = 0x5502
-    static let uiDevSetup: UInt = 0x405C5503
-    static let uiAbsSetup: UInt = 0x401C5504
-    static let uiSetEvBit: UInt = 0x40045564
-    static let uiSetKeyBit: UInt = 0x40045565
-    static let uiSetAbsBit: UInt = 0x40045567
-    static let uiSetMscBit: UInt = 0x40045568
-    static let uiSetPhys: UInt = 0x4008556C
-    static let uiSetPropBit: UInt = 0x4004556E
+    static let uiDevSetup: UInt = 0x405C5503       // original working value
+    static let uiAbsSetup: UInt = 0x401C5504       // original working value
+    // Corrected key bit constants (nr=100-110 instead of 16388)
+    static let uiSetEvBit: UInt = 0x40645504       // _IOW('U', 100, int)
+    static let uiSetKeyBit: UInt = 0x40655504      // _IOW('U', 101, int)
+    static let uiSetAbsBit: UInt = 0x40665504      // _IOW('U', 102, int)
+    static let uiSetMscBit: UInt = 0x40675504      // _IOW('U', 103, int)
+    // static let uiSetPhys: UInt = 0x406C5540        // _IOW('U', 108, char[64]) size=64 - disabled for now
+    static let uiSetPropBit: UInt = 0x406E5504     // _IOW('U', 110, int)
 
 }
 

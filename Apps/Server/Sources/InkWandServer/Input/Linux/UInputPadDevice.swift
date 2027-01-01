@@ -80,7 +80,7 @@ final class UInputPadDevice {
     }
 
     private func configure() throws {
-        try setString(request: LinuxInput.uiSetPhys, value: "inkwand/pad")
+        // try setString(request: LinuxInput.uiSetPhys, value: "inkwand/pad")  // disabled for now
 
         try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evKey)
         try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evSyn)
