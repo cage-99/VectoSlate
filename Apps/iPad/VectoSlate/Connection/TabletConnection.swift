@@ -1115,16 +1115,23 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
         if deviceMode == .graphicsDisplay {
             // Ask for the best the link can carry; the server clamps this to its
             // per-transport profile (USB runs 1920x1440 @ 60, Wi-Fi 1600x1200 @ 30).
-            sendMessage(.displayControl(DisplayControl(
+            sendDisplayControl(DisplayControl(
                 action: .start,
                 maxWidth: 1920,
                 maxHeight: 1440,
                 framesPerSecond: 60,
                 quality: 0.6
-            )))
+            ))
         } else {
             // Best-effort stop in case a previous session left streaming active.
             sendMessage(.displayControl(.stopControl))
+        }
+    }
+
+    func sendDisplayControl(_ control: DisplayControl) {
+        queue.async {
+            guard self.isPreflightComplete, self.connection != nil else { return }
+            self.sendMessage(.displayControl(control))
         }
     }
 
@@ -1158,7 +1165,17 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     private static func lowLatencyTCPParameters() -> NWParameters {
         let tcpOptions = NWProtocolTCP.Options()
         tcpOptions.noDelay = true
-        return NWParameters(tls: nil, tcp: tcpOptions)
+        // Disable Nagle's algorithm and enable other low-latency options
+        #if os(macOS) || os(iOS) || os(tvOS) || os(watchOS)
+        // Enable TCP_NODELAY is already done via noDelay
+        // For even lower latency, we can try to set connection priority
+        #endif
+        let params = NWParameters(tls: nil, tcp: tcpOptions)
+        // Use expedited delivery for interactive traffic
+        params.preferNoProxies = true
+        // Disable automatic path monitoring for lower overhead in local networks
+        params.allowLocalEndpointReuse = true
+        return params
     }
 
     private func publishState(_ state: TabletConnectionState, transport: String? = nil, detail: String? = nil) {

@@ -208,4 +208,4 @@ else
     echo "  $RELEASE_DIR/VectoSlate"
 fi
 
-VectoSlate
+VectoSlate &

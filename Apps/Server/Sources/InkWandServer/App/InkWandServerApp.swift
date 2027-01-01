@@ -77,7 +77,8 @@ struct InkWandServerApp: App {
         }
         appState = ServerAppState.snapshot(
             runtime: Self.runtime,
-            autostartEnabled: appState.autostartEnabled
+            autostartEnabled: appState.autostartEnabled,
+            showUIOnStartup: appState.showUIOnStartup
         )
 
         #if os(macOS)
@@ -108,6 +109,7 @@ struct InkWandServerApp: App {
                     appState: appState,
                     refresh: refresh,
                     setAutostart: setAutostart,
+                    setShowUIOnStartup: setShowUIOnStartup,
                     openFirewall: openFirewall
                 )
                 .onAppear {
@@ -118,7 +120,7 @@ struct InkWandServerApp: App {
                 }
             }
         }
-        .defaultLaunchBehavior(.presented)
+        .defaultLaunchBehavior(appState.showUIOnStartup ? .presented : .automatic)
         .defaultSize(width: 980, height: 660)
 
         StatusItem("InkWand", id: "inkwand-server", tooltip: "InkWand Server: \(appState.runtime.statusTitle)") {
@@ -163,7 +165,8 @@ struct InkWandServerApp: App {
     private func refresh() {
         appState = ServerAppState.snapshot(
             runtime: Self.runtime,
-            autostartEnabled: appState.autostartEnabled
+            autostartEnabled: appState.autostartEnabled,
+            showUIOnStartup: appState.showUIOnStartup
         )
         syncPairingCountdownTimer()
     }
@@ -183,13 +186,22 @@ struct InkWandServerApp: App {
             }
             appState = ServerAppState.snapshot(
                 runtime: Self.runtime,
-                autostartEnabled: enabled
+                autostartEnabled: enabled,
+                showUIOnStartup: appState.showUIOnStartup
             )
             syncPairingCountdownTimer()
         } catch {
             ServerLog.info("Autostart failed: \(error)")
             refresh()
         }
+    }
+
+    private func setShowUIOnStartup(enabled: Bool) {
+        appState = ServerAppState.snapshot(
+            runtime: Self.runtime,
+            autostartEnabled: appState.autostartEnabled,
+            showUIOnStartup: enabled
+        )
     }
 
     private func syncPairingCountdownTimer() {

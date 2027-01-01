@@ -1,41 +1,87 @@
 import InkWandCore
 import SwiftUI
 
+@MainActor
+final class MiniDeckModel: ObservableObject {
+    @Published var showsMiniDeck = true
+    @Published var miniDeckFrame: CGRect = .zero
+}
+
 struct ContentView: View {
     @StateObject private var connection = TabletConnection()
     @State private var showsControls = true
-    @State private var controlsPosition: ControlsPosition = .top
+    @AppStorage("inkwand.controlsPosition") private var controlsPosition: ControlsPosition = .top
+    @State private var isFullscreen = false
+    @State private var showsOptionsPopover = false
+    @AppStorage("inkwand.targetApp") private var targetApp: TargetApp = .krita
     /// Observed so a language change re-renders every label, not just the picker.
     @ObservedObject private var language = LanguageStore.shared
 
     private let minimumControlsHeight: CGFloat = 82
+    private let minimumControlsWidth: CGFloat = 84
     private let drawingOuterPadding: CGFloat = 16
     private let drawingAspectRatio: CGFloat = 16.0 / 9.0
+    @StateObject private var miniDeckModel = MiniDeckModel()
 
     var body: some View {
         ZStack {
-            GeometryReader { proxy in
-                let drawingHeight = drawingSurfaceHeight(in: proxy.size)
-                let controlsHeight = max(proxy.size.height - drawingHeight, minimumControlsHeight)
+            if isFullscreen && connection.deviceMode == .graphicsDisplay {
+                FullscreenDisplayView(
+                    connection: connection,
+                    onExitFullscreen: { isFullscreen = false }
+                )
+            } else {
+                GeometryReader { proxy in
+                    let (drawingSize, controlsSize) = layoutSizes(for: proxy.size)
 
-                VStack(spacing: 0) {
-                    if controlsPosition == .top {
-                        controlsContent
-                            .frame(height: controlsHeight)
-                            .zIndex(3)
-                        drawingSurface
-                            .frame(height: drawingHeight)
-                            .zIndex(0)
-                    } else {
-                        drawingSurface
-                            .frame(height: drawingHeight)
-                            .zIndex(0)
-                        controlsContent
-                            .frame(height: controlsHeight)
-                            .zIndex(3)
+                    Group {
+                        switch controlsPosition {
+                        case .top:
+                            VStack(spacing: 0) {
+                                controlsContent
+                                    .frame(height: controlsSize.height)
+                                    .zIndex(3)
+                                drawingSurface
+                                    .frame(width: drawingSize.width, height: drawingSize.height)
+                                    .zIndex(0)
+                            }
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+
+                        case .bottom:
+                            VStack(spacing: 0) {
+                                drawingSurface
+                                    .frame(width: drawingSize.width, height: drawingSize.height)
+                                    .zIndex(0)
+                                controlsContent
+                                    .frame(height: controlsSize.height)
+                                    .zIndex(3)
+                            }
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+
+                        case .left:
+                            HStack(spacing: 0) {
+                                controlsContent
+                                    .frame(width: controlsSize.width)
+                                    .zIndex(3)
+                                drawingSurface
+                                    .frame(width: drawingSize.width, height: drawingSize.height)
+                                    .zIndex(0)
+                            }
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+
+                        case .right:
+                            HStack(spacing: 0) {
+                                drawingSurface
+                                    .frame(width: drawingSize.width, height: drawingSize.height)
+                                    .zIndex(0)
+                                controlsContent
+                                    .frame(width: controlsSize.width)
+                                    .zIndex(3)
+                            }
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                        }
                     }
                 }
-                .frame(width: proxy.size.width, height: proxy.size.height)
             }
 
             if connection.state != .connected {
@@ -45,21 +91,61 @@ struct ContentView: View {
                     .padding(24)
                     .zIndex(2)
             }
+
+            // Mini deck for vertical layouts (left/right) - centered above main deck
+            if (controlsPosition == .left || controlsPosition == .right) && showsControls && miniDeckModel.showsMiniDeck {
+                MiniDeckView(
+                    connection: connection,
+                    model: miniDeckModel,
+                    showsOptionsPopover: $showsOptionsPopover,
+                    targetApp: $targetApp,
+                    isFullscreen: $isFullscreen,
+                    showsControls: $showsControls
+                )
+                    .zIndex(4)
+            }
         }
         .preferredColorScheme(.dark)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
         .ignoresSafeArea(.container, edges: .bottom)
         .persistentSystemOverlays(.hidden)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private func layoutSizes(for size: CGSize) -> (drawingSize: CGSize, controlsSize: CGSize) {
+
+        switch controlsPosition {
+        case .top, .bottom:
+            // Vertical layout: controls take height, drawing takes remaining height
+            let drawingHeight = drawingSurfaceHeight(in: size)
+            let controlsHeight = max(size.height - drawingHeight, minimumControlsHeight)
+            return (
+                drawingSize: CGSize(width: size.width, height: drawingHeight),
+                controlsSize: CGSize(width: size.width, height: controlsHeight)
+            )
+
+        case .left, .right:
+            // Horizontal layout: controls take width, drawing takes remaining width
+            let controlsWidth: CGFloat = minimumControlsWidth + drawingOuterPadding * 2
+            let drawingWidth = max(size.width - controlsWidth, 0)
+            let drawingHeight = drawingSurfaceHeight(in: CGSize(width: drawingWidth, height: size.height))
+            return (
+                drawingSize: CGSize(width: drawingWidth, height: drawingHeight),
+                controlsSize: CGSize(width: controlsWidth, height: size.height)
+            )
+        }
     }
 
     private var controlsContent: some View {
         ControlDeckView(
             connection: connection,
             showsControls: $showsControls,
-            controlsPosition: $controlsPosition
+            controlsPosition: $controlsPosition,
+            isFullscreen: $isFullscreen,
+            showsOptionsPopover: $showsOptionsPopover
         )
-        .padding(.horizontal, 16)
+        .padding(.horizontal, drawingOuterPadding)
     }
 
     private var drawingSurface: some View {
@@ -241,6 +327,108 @@ private struct GuidedConnectionView: View {
             L("Already authorized")
         } else {
             L("Tap to request access")
+        }
+    }
+}
+
+struct FullscreenDisplayView: View {
+    @ObservedObject var connection: TabletConnection
+    let onExitFullscreen: () -> Void
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Color.black
+                if let image = connection.displayFeed.image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "rectangle.on.rectangle")
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.35))
+                        Text(L("Waiting for image..."))
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.62))
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(24)
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .background(Color.black)
+            .ignoresSafeArea()
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                // Double-tap to exit fullscreen
+                onExitFullscreen()
+            }
+        }
+        .persistentSystemOverlays(.hidden)
+        .ignoresSafeArea()
+    }
+}
+
+struct MiniDeckView: View {
+    @ObservedObject var connection: TabletConnection
+    @ObservedObject var model: MiniDeckModel
+    @Binding var showsOptionsPopover: Bool
+    @Binding var targetApp: TargetApp
+    @Binding var isFullscreen: Bool
+    @Binding var showsControls: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let deckWidth: CGFloat = 220
+            let x: CGFloat = (proxy.size.width - deckWidth) / 2
+            let y: CGFloat = 16
+
+            HStack(spacing: 16) {
+                // Pressure readout
+                ReadoutPanel(
+                    title: "PRESSURE",
+                    value: "\(Int((connection.lastPressure * 100).rounded()))%",
+                    footnote: "TILT \(Int(connection.lastTiltDegrees.rounded()))°",
+                    progress: connection.lastPressure
+                )
+                .frame(width: 76)
+                .padding(.leading, 8)
+
+                // Options button - opens popover directly on the button
+                Button {
+                    showsOptionsPopover = true
+                } label: {
+                    StatusOptionsModule(
+                        color: connection.state == .connected ? .green : .orange,
+                        stateText: connection.state.rawValue,
+                        transport: connection.activeTransportLabel
+                    )
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 8)
+                .popover(isPresented: $showsOptionsPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                    ControlOptionsPanel(
+                        connection: connection,
+                        mode: $connection.mode,
+                        deviceMode: $connection.deviceMode,
+                        showsControls: $showsControls,
+                        targetApp: $targetApp,
+                        isFullscreen: $isFullscreen
+                    )
+                    .presentationCompactAdaptation(.popover)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(width: deckWidth, height: 70)
+            .inkWandGlass(cornerRadius: 24)
+            .position(x: x + deckWidth / 2, y: y + 35)
+            .zIndex(5)
+        }
+        .onAppear {
+            model.showsMiniDeck = true
         }
     }
 }

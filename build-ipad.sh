@@ -94,6 +94,3 @@ xtool install "$IPA_PATH"
 #docker rm sideloop 2>/dev/null || true
 # Restart host usbmuxd
 #systemctl start usbmuxd.service 2>/dev/null || true
-
-echo "✅ Build complete! IPA is ready at $IPA_PATH"
-echo "✅ Docker container cleaned up, usbmuxd restarted"
