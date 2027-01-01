@@ -95,8 +95,16 @@ hl.monitor({
     position = "1920x0",
     scale = 1
 })
+
+-- Bind InkWand virtual input devices to HEADLESS-1 monitor only
+hl.config({
+    device = {
+        { name = "inkwand-virtual-pen", output = "HEADLESS-1" },
+        { name = "inkwand touch surface", output = "HEADLESS-1" }
+    }
+})
 EOF
-    echo "   Updated monitors.lua with fixed positions for both monitors"
+    echo "   Updated monitors.lua with fixed positions and device bindings"
 fi
 
 echo "3. Assigning workspace block 1 (workspaces 11-20) to HEADLESS-1..."
