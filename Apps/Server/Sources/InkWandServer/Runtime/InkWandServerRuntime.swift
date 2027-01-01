@@ -397,7 +397,7 @@ final class InkWandServerRuntime: @unchecked Sendable {
         let targetRegion = DisplayRegionResolver.resolve()
         let isVirtualMonitor = targetRegion.x > 0 || targetRegion.y > 0
 
-        let minX = isVirtualMonitor ? Int32(targetRegion.x) + 20 : Int32(0)
+        let minX = isVirtualMonitor ? Int32(targetRegion.x) : Int32(0)
         let minY = isVirtualMonitor ? Int32(targetRegion.y) : Int32(0)
         let maxX = mapper.maxX
         let maxY = mapper.maxY
