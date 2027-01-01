@@ -13,16 +13,40 @@ import WinSDK
 /// cursor, independent of the drawing app and its window layout.
 enum DisplayRegionResolver {
     static func resolve(environment: [String: String] = ProcessInfo.processInfo.environment) -> DisplayRegion {
+        // First priority: virtual headless monitor for iPad streaming (workspaces 11-20)
+        if let region = resolveHeadlessMonitor(environment: environment) {
+            return region
+        }
+        // Second priority: monitor showing Krita window
         if let region = resolveKritaMonitor(environment: environment) {
             return region
         }
+        // Third priority: focused monitor
         if let region = resolveFromFocusedMonitor(environment: environment) {
             return region
         }
+        // Fourth priority: primary display
         if let region = resolvePrimaryDisplay() {
             return region
         }
+        // Fallback
         return DisplayRegion(x: 0, y: 0, width: 1920, height: 1080)
+    }
+
+    /// The virtual headless monitor (HEADLESS-1) created for iPad streaming.
+    /// This monitor hosts workspaces 11-20 and is positioned at 1920x0.
+    static func resolveHeadlessMonitor(environment: [String: String] = ProcessInfo.processInfo.environment) -> DisplayRegion? {
+        #if !os(Linux)
+        return nil
+        #else
+        guard let data = runJSON(command: ["hyprctl", "monitors", "-j"], environment: environment),
+              let monitors = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return nil
+        }
+        // Look for the headless monitor by name
+        let monitor = monitors.first(where: { ($0["name"] as? String) == "HEADLESS-1" })
+        return monitor.flatMap(region(fromMonitor:))
+        #endif
     }
 
     /// The primary display on macOS/Windows, asked from the OS itself — the
