@@ -392,9 +392,23 @@ final class InkWandServerRuntime: @unchecked Sendable {
 
     private static func makeInputDevices(mapper: TabletMapper, bindingStore: PadBindingStore, verbose: Bool) throws -> InputDeviceSet {
         #if os(Linux)
+        // Detect if we're targeting the virtual headless monitor (HEADLESS-1)
+        // which is positioned at 1920x0 with 1920x1080 resolution
+        let targetRegion = DisplayRegionResolver.resolve()
+        let isVirtualMonitor = targetRegion.x > 0 || targetRegion.y > 0
+
+        let minX = isVirtualMonitor ? Int32(targetRegion.x) + 20 : Int32(0)
+        let minY = isVirtualMonitor ? Int32(targetRegion.y) : Int32(0)
+        let maxX = mapper.maxX
+        let maxY = mapper.maxY
+
+        if isVirtualMonitor {
+            ServerLog.info("Configuring input devices for virtual monitor HEADLESS-1 at \(targetRegion.x)x\(targetRegion.y) \(targetRegion.width)x\(targetRegion.height)")
+        }
+
         return InputDeviceSet(
-            pen: try UInputPenDevice(maxX: mapper.maxX, maxY: mapper.maxY, maxPressure: mapper.maxPressure),
-            touch: try UInputTouchDevice(maxX: mapper.maxX, maxY: mapper.maxY),
+            pen: try UInputPenDevice(maxX: maxX, maxY: maxY, maxPressure: mapper.maxPressure, minX: minX, minY: minY),
+            touch: try UInputTouchDevice(maxX: maxX, maxY: maxY, minX: minX, minY: minY),
             pad: try UInputPadDevice(bindingMap: try bindingStore.load().validating(allowedKeyCodes: LinuxInput.keyEsc...LinuxInput.keyMicMute)),
             mapper: XInputDeviceMapper(verbose: verbose)
         )

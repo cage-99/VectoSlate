@@ -8,6 +8,8 @@ final class UInputPenDevice {
     private let maxX: Int32
     private let maxY: Int32
     private let maxPressure: Int32
+    private let minX: Int32
+    private let minY: Int32
     private var isDestroyed = false
     private var activeTool: PencilTool?
     private var isTouching = false
@@ -18,10 +20,12 @@ final class UInputPenDevice {
     private static let penSerial: Int32 = 0x170101
     private static let eraserSerial: Int32 = 0x170102
 
-    init(maxX: Int32, maxY: Int32, maxPressure: Int32) throws {
+    init(maxX: Int32, maxY: Int32, maxPressure: Int32, minX: Int32 = 0, minY: Int32 = 0) throws {
         self.maxX = maxX
         self.maxY = maxY
         self.maxPressure = maxPressure
+        self.minX = minX
+        self.minY = minY
 
         let opened = "/dev/uinput".withCString { path in
             Glibc.open(path, O_WRONLY | O_NONBLOCK)
@@ -171,8 +175,8 @@ final class UInputPenDevice {
         if try !configureWithModernUInput() {
             var userDevice = UInputUserDeviceBuffer(name: Self.deviceName)
             userDevice.setInputID(busType: LinuxInput.busUSB, vendor: 0x1701, product: 0x1701, version: 1)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absX, minimum: 0, maximum: maxX)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absY, minimum: 0, maximum: maxY)
+            userDevice.setAbsoluteAxis(code: LinuxInput.absX, minimum: minX, maximum: maxX)
+            userDevice.setAbsoluteAxis(code: LinuxInput.absY, minimum: minY, maximum: maxY)
             userDevice.setAbsoluteAxis(code: LinuxInput.absPressure, minimum: 0, maximum: maxPressure)
             userDevice.setAbsoluteAxis(code: LinuxInput.absDistance, minimum: 0, maximum: 1)
             userDevice.setAbsoluteAxis(code: LinuxInput.absTiltX, minimum: -90, maximum: 90)
@@ -191,8 +195,13 @@ final class UInputPenDevice {
         var setup = UInputSetupBuffer(name: Self.deviceName)
         setup.setInputID(busType: LinuxInput.busUSB, vendor: 0x1701, product: 0x1701, version: 1)
 
-        try setupAxis(code: LinuxInput.absX, minimum: 0, maximum: maxX, resolution: 12)
-        try setupAxis(code: LinuxInput.absY, minimum: 0, maximum: maxY, resolution: 12)
+        // Calculate resolution from monitor physical dimensions (units/mm)
+        // Monitor: 1920x1080 pixels, 520x290mm physical
+        let resX = Int32(max(1, Double(maxX - minX) / 520.0))
+        let resY = Int32(max(1, Double(maxY - minY) / 290.0))
+
+        try setupAxis(code: LinuxInput.absX, minimum: minX, maximum: maxX, resolution: resX)
+        try setupAxis(code: LinuxInput.absY, minimum: minY, maximum: maxY, resolution: resY)
         try setupAxis(code: LinuxInput.absPressure, minimum: 0, maximum: maxPressure, resolution: 12)
         try setupAxis(code: LinuxInput.absDistance, minimum: 0, maximum: 1, resolution: 0)
         try setupAxis(code: LinuxInput.absTiltX, minimum: -90, maximum: 90, resolution: 12)
