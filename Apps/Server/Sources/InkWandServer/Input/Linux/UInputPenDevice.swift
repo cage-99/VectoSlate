@@ -150,62 +150,51 @@ final class UInputPenDevice {
     }
 
     private func configure() throws {
-        // Pure legacy path with manual key bit setting in uinput_user_dev structure
-        var userDevice = UInputUserDeviceBuffer(name: Self.deviceName)
-        userDevice.setInputID(busType: LinuxInput.busUSB, vendor: 0x1701, product: 0x1701, version: 1)
-        userDevice.setAbsoluteAxis(code: LinuxInput.absX, minimum: minX, maximum: maxX)
-        userDevice.setAbsoluteAxis(code: LinuxInput.absY, minimum: minY, maximum: maxY)
-        userDevice.setAbsoluteAxis(code: LinuxInput.absPressure, minimum: 0, maximum: maxPressure)
-        userDevice.setAbsoluteAxis(code: LinuxInput.absDistance, minimum: 0, maximum: 1)
-        userDevice.setAbsoluteAxis(code: LinuxInput.absTiltX, minimum: -90, maximum: 90)
-        userDevice.setAbsoluteAxis(code: LinuxInput.absTiltY, minimum: -90, maximum: 90)
-        userDevice.setAbsoluteAxis(code: LinuxInput.absMisc, minimum: 0, maximum: Self.penToolID)
+        // Set ALL bits first (ev, key, abs, msc, prop)
+        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evKey)
+        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evAbs)
+        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evMsc)
+        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evSyn)
+        _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, LinuxInput.inputPropDirect)
+        _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, 0)  // INPUT_PROP_POINTER
 
-        // Manually set key bits in the uinput_user_dev structure's keybit array
-        // BTN_TOOL_PEN = 0x140, BTN_TOOL_RUBBER = 0x141, BTN_TOUCH = 0x14a
-        withUnsafeMutableBytes(of: &userDevice) { bytes in
-            // The uinput_user_dev structure has keybit array at offset after name[64] + id + ff_effects_max + pad
-            // We'll set bits directly in the keybit array
-            let keybitOffset = 64 + 4 + 2 + 1 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 // absmax, absmin, absfuzz, absflat arrays
-            // Actually, let's use a simpler approach: set key bits via ioctl after device creation
-            // For now, just write the structure
+        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolPen)
+        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolRubber)
+        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnTouch)
+
+        try setBit(request: LinuxInput.uiSetAbsBit, value: LinuxInput.absX)
+        try setBit(request: LinuxInput.uiSetAbsBit, value: LinuxInput.absY)
+        try setBit(request: LinuxInput.uiSetAbsBit, value: LinuxInput.absPressure)
+        try setBit(request: LinuxInput.uiSetAbsBit, value: LinuxInput.absDistance)
+        try setBit(request: LinuxInput.uiSetAbsBit, value: LinuxInput.absTiltX)
+        try setBit(request: LinuxInput.uiSetAbsBit, value: LinuxInput.absTiltY)
+        try setBit(request: LinuxInput.uiSetAbsBit, value: LinuxInput.absMisc)
+        try setBit(request: LinuxInput.uiSetMscBit, value: LinuxInput.mscSerial)
+        try setBit(request: LinuxInput.uiSetMscBit, value: LinuxInput.mscTimestamp)
+
+        // Modern UI_DEV_SETUP for axes only (all bits already set)
+        var setup = UInputSetupBuffer(name: Self.deviceName)
+        setup.setInputID(busType: LinuxInput.busUSB, vendor: 0x1701, product: 0x1701, version: 1)
+
+        // Calculate resolution from monitor physical dimensions (units/mm)
+        // Monitor: 1920x1080 pixels, 520x290mm physical
+        let resX = Int32(max(1, Double(maxX - minX) / 520.0))
+        let resY = Int32(max(1, Double(maxY - minY) / 290.0))
+
+        try setupAxis(code: LinuxInput.absX, minimum: minX, maximum: maxX, resolution: resX)
+        try setupAxis(code: LinuxInput.absY, minimum: minY, maximum: maxY, resolution: resY)
+        try setupAxis(code: LinuxInput.absPressure, minimum: 0, maximum: maxPressure, resolution: 12)
+        try setupAxis(code: LinuxInput.absDistance, minimum: 0, maximum: 1, resolution: 0)
+        try setupAxis(code: LinuxInput.absTiltX, minimum: -90, maximum: 90, resolution: 12)
+        try setupAxis(code: LinuxInput.absTiltY, minimum: -90, maximum: 90, resolution: 12)
+        try setupAxis(code: LinuxInput.absMisc, minimum: 0, maximum: Self.penToolID, resolution: 0)
+
+        guard linuxIoctlBytes(fd, LinuxInput.uiDevSetup, &setup.bytes) == 0 else {
+            if errno == EINVAL {
+                throw ServerError.posix("UI_DEV_SETUP failed", errno)
+            }
+            throw ServerError.posix("UI_DEV_SETUP", errno)
         }
-
-        try userDevice.write(to: fd)
-
-        // Set key bits via ioctl AFTER device creation (some kernels support this)
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evKey)
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evAbs)
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evMsc)
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evSyn)
-        _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, LinuxInput.inputPropDirect)
-        _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, 0)  // INPUT_PROP_POINTER
-
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolPen)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolRubber)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnTouch)
-
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evKey)
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evAbs)
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evMsc)
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evSyn)
-        _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, LinuxInput.inputPropDirect)
-        _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, 0)  // INPUT_PROP_POINTER
-
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolPen)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolRubber)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnTouch)
-
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evKey)
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evAbs)
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evMsc)
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evSyn)
-        _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, LinuxInput.inputPropDirect)
-        _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, 0)  // INPUT_PROP_POINTER
-
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolPen)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolRubber)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnTouch)
 
         guard linuxIoctl(fd, LinuxInput.uiDevCreate) == 0 else {
             throw ServerError.posix("UI_DEV_CREATE", errno)
@@ -307,7 +296,8 @@ final class UInputPenDevice {
 }
 
 struct UInputSetupBuffer {
-    private static let byteCount = 8 + 80 + 4
+    // uinput_setup: id(8) + name[80] + ff_effects_max(4) = 92 bytes
+    private static let byteCount = 92
     private static let nameOffset = 8
     private static let ffEffectsOffset = 88
 
@@ -345,7 +335,7 @@ struct UInputSetupBuffer {
 }
 
 struct UInputAbsSetupBuffer {
-    private static let byteCount = 28
+    private static let byteCount = 24  // code(2) + pad(2) + min(4) + max(4) + fuzz(4) + flat(4) + resolution(4) = 24 bytes
 
     var bytes = [UInt8](repeating: 0, count: byteCount)
 

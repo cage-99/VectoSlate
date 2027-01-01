@@ -80,38 +80,39 @@ final class UInputPadDevice {
     }
 
     private func configure() throws {
-        // try setString(request: LinuxInput.uiSetPhys, value: "inkwand/pad")  // disabled for now
+        // Pure ioctl-only legacy path - NO write() of uinput_user_dev structure
+        // The write() of the large uinput_user_dev structure causes E2BIG
+        // We only use ioctls: UI_SET_* for bits, then UI_DEV_CREATE
 
         try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evKey)
         try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evSyn)
 
-        for code in LinuxInput.keyEsc...LinuxInput.keyMicMute {
+        // Only set the key bits we actually use (not all 200+)
+        let usedKeyCodes: [Int32] = [
+            1,          // KEY_ESC
+            29,         // KEY_LEFTCTRL
+            42,         // KEY_LEFTSHIFT
+            57,         // KEY_SPACE
+            44,         // KEY_Z (US) / 21 for DE
+            23,         // KEY_I
+            24,         // KEY_O
+            26,         // KEY_LEFTBRACE
+            27,         // KEY_RIGHTBRACE
+            100,        // KEY_RIGHTALT
+            11,         // KEY_8
+            12,         // KEY_9
+        ]
+
+        for code in usedKeyCodes {
             try setBit(request: LinuxInput.uiSetKeyBit, value: code)
         }
 
-        if try !configureWithModernUInput() {
-            var userDevice = UInputPadUserDeviceBuffer(name: "InkWand Pad")
-            userDevice.setInputID(busType: LinuxInput.busVirtual, vendor: 0x1701, product: 0x1701, version: 1)
-            try userDevice.write(to: fd)
-        }
+        // NO write() of uinput_user_dev structure - that causes E2BIG
+        // The UI_DEV_CREATE will use the ioctl-set bits for device creation
 
         guard linuxIoctl(fd, LinuxInput.uiDevCreate) == 0 else {
             throw ServerError.posix("UI_DEV_CREATE", errno)
         }
-    }
-
-    private func configureWithModernUInput() throws -> Bool {
-        var setup = UInputPadSetupBuffer(name: "InkWand Pad")
-        setup.setInputID(busType: LinuxInput.busVirtual, vendor: 0x1701, product: 0x1701, version: 1)
-
-        guard linuxIoctlBytes(fd, LinuxInput.uiDevSetup, &setup.bytes) == 0 else {
-            if errno == EINVAL {
-                return false
-            }
-            throw ServerError.posix("UI_DEV_SETUP", errno)
-        }
-
-        return true
     }
 
     private func tap(_ keys: [Int32]) throws {

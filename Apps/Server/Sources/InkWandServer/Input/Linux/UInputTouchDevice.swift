@@ -199,9 +199,22 @@ final class UInputTouchDevice {
     }
 
     private func configure() throws {
-        // try setString(request: LinuxInput.uiSetPhys, value: physicalPath)  // disabled for now
+        // Set ALL bits first (ev, key, abs, msc, prop)
+        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evKey)
+        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evAbs)
+        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evMsc)
+        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evSyn)
+        _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, LinuxInput.inputPropDirect)
+        _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, 0)  // INPUT_PROP_POINTER
 
-        // Set abs/msc bits FIRST
+        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnTouch)
+        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolFinger)
+        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolDoubleTap)
+        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolTripleTap)
+        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolQuadTap)
+        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolQuintTap)
+        try setBit(request: LinuxInput.uiSetMscBit, value: LinuxInput.mscTimestamp)
+
         try setBit(request: LinuxInput.uiSetAbsBit, value: LinuxInput.absX)
         try setBit(request: LinuxInput.uiSetAbsBit, value: LinuxInput.absY)
         try setBit(request: LinuxInput.uiSetAbsBit, value: LinuxInput.absMtSlot)
@@ -214,7 +227,7 @@ final class UInputTouchDevice {
         try setBit(request: LinuxInput.uiSetAbsBit, value: LinuxInput.absMtOrientation)
         try setBit(request: LinuxInput.uiSetMscBit, value: LinuxInput.mscTimestamp)
 
-        // Modern UI_DEV_SETUP for axes only
+        // Modern UI_DEV_SETUP for axes only (all bits already set)
         var setup = UInputSetupBuffer(name: name)
         setup.setInputID(busType: LinuxInput.busVirtual, vendor: 0x1701, product: 0x1701, version: 1)
 
@@ -240,29 +253,6 @@ final class UInputTouchDevice {
             }
             throw ServerError.posix("UI_DEV_SETUP", errno)
         }
-
-        // Set key/event bits AFTER UI_DEV_SETUP
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnTouch)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolFinger)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolDoubleTap)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolTripleTap)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolQuadTap)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolQuintTap)
-        try setBit(request: LinuxInput.uiSetMscBit, value: LinuxInput.mscTimestamp)
-
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evKey)
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evAbs)
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evMsc)
-        try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evSyn)
-        _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, LinuxInput.inputPropDirect)
-        _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, 0)  // INPUT_PROP_POINTER
-
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnTouch)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolFinger)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolDoubleTap)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolTripleTap)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolQuadTap)
-        try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolQuintTap)
 
         guard linuxIoctl(fd, LinuxInput.uiDevCreate) == 0 else {
             throw ServerError.posix("UI_DEV_CREATE", errno)

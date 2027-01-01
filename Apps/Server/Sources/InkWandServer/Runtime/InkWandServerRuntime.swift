@@ -416,12 +416,12 @@ final class InkWandServerRuntime: @unchecked Sendable {
         let minX = isVirtualMonitor ? Int32(targetRegion.x) : Int32(0)
         let minY = isVirtualMonitor ? Int32(targetRegion.y) : Int32(0)
 
-        // For virtual monitor, use monitor resolution instead of default 65535
-        let maxX = isVirtualMonitor ? Int32(targetRegion.width) : mapper.maxX
-        let maxY = isVirtualMonitor ? Int32(targetRegion.height) : mapper.maxY
+        // For virtual monitor, use absolute screen coordinates (position + size)
+        let maxX = isVirtualMonitor ? Int32(targetRegion.x + targetRegion.width) : mapper.maxX
+        let maxY = isVirtualMonitor ? Int32(targetRegion.y + targetRegion.height) : mapper.maxY
 
         if isVirtualMonitor {
-            ServerLog.info("Configuring input devices for virtual monitor HEADLESS-1 at \(targetRegion.x)x\(targetRegion.y) \(targetRegion.width)x\(targetRegion.height)")
+            ServerLog.info("Configuring input devices for virtual monitor HEADLESS-1 at \(targetRegion.x)x\(targetRegion.y) \(targetRegion.width)x\(targetRegion.height) — uinput range: \(minX)-\(maxX) x \(minY)-\(maxY)")
         }
 
         // Create device mapper for X11 device mapping (stylus/touch)
