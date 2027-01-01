@@ -26,20 +26,19 @@ enum SurfaceGeometry {
 
         let targetAspect = aspectRatio > 0 ? aspectRatio : defaultAspectRatio
 
-        let controlSafeInset = switch controlsPosition {
-        case .top:
-            safeAreaInsets.top
-        case .bottom:
-            safeAreaInsets.bottom
-        }
         let reservedControls = reservesControlDeckSpace
-            ? min(controlDeckReservedHeight + controlSafeInset, availableBounds.height * 0.30)
+            ? min(controlDeckReservedHeight, availableBounds.height * 0.30, availableBounds.width * 0.30)
             : 0
-        let reservedInsets: UIEdgeInsets = switch controlsPosition {
+        var reservedInsets: UIEdgeInsets = .zero
+        switch controlsPosition {
         case .top:
-            UIEdgeInsets(top: reservedControls, left: 0, bottom: 0, right: 0)
+            reservedInsets = UIEdgeInsets(top: reservedControls, left: 0, bottom: 0, right: 0)
         case .bottom:
-            UIEdgeInsets(top: 0, left: 0, bottom: reservedControls, right: 0)
+            reservedInsets = UIEdgeInsets(top: 0, left: 0, bottom: reservedControls, right: 0)
+        case .left:
+            reservedInsets = UIEdgeInsets(top: 0, left: reservedControls, bottom: 0, right: 0)
+        case .right:
+            reservedInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: reservedControls)
         }
         let contentBounds = availableBounds.inset(by: reservedInsets)
         guard contentBounds.width > 0, contentBounds.height > 0 else { return .zero }
@@ -47,9 +46,7 @@ enum SurfaceGeometry {
         let currentAspect = contentBounds.width / contentBounds.height
         if currentAspect < targetAspect {
             let height = contentBounds.width / targetAspect
-            let y = reservedControls > 0
-                ? (controlsPosition == .top ? contentBounds.minY : contentBounds.maxY - height)
-                : contentBounds.minY + (contentBounds.height - height) / 2
+            let y = contentBounds.minY + (contentBounds.height - height) / 2
             return CGRect(
                 x: contentBounds.minX,
                 y: y,

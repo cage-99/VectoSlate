@@ -49,6 +49,9 @@ final class WiFiTabletListener: @unchecked Sendable {
             throw ServerError.posix("wifi socket", Self.lastSocketError())
         }
 
+        // Apply low-latency socket options
+        Self.setLowLatency(listenFD)
+
         var yes: Int32 = 1
         #if os(Windows)
         _ = withUnsafePointer(to: &yes) { pointer in
@@ -221,6 +224,29 @@ final class WiFiTabletListener: @unchecked Sendable {
         inet_ntop(AF_INET, &addr, &ipBuffer, socklen_t(INET_ADDRSTRLEN))
         let ipBytes = ipBuffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
         return String(decoding: ipBytes, as: UTF8.self)
+        #endif
+    }
+
+    // Apply low-latency socket options (copied from TabletClient)
+    private static func setLowLatency(_ fd: SocketHandle) {
+        var enabled: Int32 = 1
+        #if os(Windows)
+        _ = withUnsafePointer(to: &enabled) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: MemoryLayout<Int32>.size) { bytes in
+                setsockopt(fd, Int32(IPPROTO_TCP.rawValue), Int32(TCP_NODELAY), bytes, Int32(MemoryLayout<Int32>.size))
+            }
+        }
+        #else
+        _ = setsockopt(fd, Int32(IPPROTO_TCP), TCP_NODELAY, &enabled, socklen_t(MemoryLayout<Int32>.size))
+        #endif
+
+        #if !os(Windows)
+        #if os(Linux)
+        _ = setsockopt(fd, Int32(IPPROTO_TCP), TCP_QUICKACK, &enabled, socklen_t(MemoryLayout<Int32>.size))
+        #endif
+        var bufferSize: Int32 = 65536
+        _ = setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &bufferSize, socklen_t(MemoryLayout<Int32>.size))
+        _ = setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bufferSize, socklen_t(MemoryLayout<Int32>.size))
         #endif
     }
 }

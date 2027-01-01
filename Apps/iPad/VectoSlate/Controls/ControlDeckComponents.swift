@@ -4,7 +4,7 @@ import SwiftUI
 enum ControlDeckMetrics {
     static let outerRadius: CGFloat = 24
     static let innerRadius: CGFloat = 16
-    static let optionsButtonWidth: CGFloat = 84
+    static let optionsButtonWidth: CGFloat = 60
     /// Tappable shape of one deck button. The glass is drawn as a background, so without
     /// an explicit content shape SwiftUI only hit-tests the icon/text inside the frame.
     static let buttonShape = RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
@@ -148,41 +148,113 @@ struct ControlOptionsPanel: View {
     @Binding var mode: TabletConnectionMode
     @Binding var deviceMode: DeviceMode
     @Binding var showsControls: Bool
-    @Binding var controlsPosition: ControlsPosition
     @Binding var targetApp: TargetApp
+    @Binding var isFullscreen: Bool
     @ObservedObject private var language = LanguageStore.shared
     @State private var showsComputerManager = false
+    @AppStorage("inkwand.streamQualityPreset") private var streamQualityPreset: StreamQualityPreset = .balanced
+    @AppStorage("inkwand.streamMaxWidth") private var streamMaxWidth: Double = 1600
+    @AppStorage("inkwand.streamMaxHeight") private var streamMaxHeight: Double = 1200
+    @AppStorage("inkwand.streamFrameRate") private var streamFrameRate: Double = 30
+    @AppStorage("inkwand.streamQuality") private var streamQuality: Double = 0.55
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            ControlOptionsRow(
-                title: L("Connection"),
-                subtitle: L("Transport mode"),
-                systemName: "antenna.radiowaves.left.and.right"
-            ) {
-                Picker(L("Connection"), selection: $mode) {
-                    ForEach(TabletConnectionMode.allCases) { mode in
-                        Label(mode.rawValue, systemImage: mode.symbolName)
-                            .tag(mode)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ControlOptionsRow(
+                    title: L("Connection"),
+                    subtitle: L("Transport mode"),
+                    systemName: "antenna.radiowaves.left.and.right"
+                ) {
+                    Picker(L("Connection"), selection: $mode) {
+                        ForEach(TabletConnectionMode.allCases) { mode in
+                            Label(mode.rawValue, systemImage: mode.symbolName)
+                                .tag(mode)
+                        }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-            }
 
-            ControlOptionsRow(
-                title: L("Mode"),
-                subtitle: L("Tablet or screen"),
-                systemName: "rectangle.on.rectangle"
-            ) {
-                Picker(L("Mode"), selection: $deviceMode) {
-                    ForEach(DeviceMode.allCases, id: \.self) { mode in
-                        Label(deviceModeTitle(mode), systemImage: deviceModeSymbol(mode))
-                            .tag(mode)
+                ControlOptionsRow(
+                    title: L("Mode"),
+                    subtitle: L("Tablet or screen"),
+                    systemName: "rectangle.on.rectangle"
+                ) {
+                    Picker(L("Mode"), selection: $deviceMode) {
+                        ForEach(DeviceMode.allCases, id: \.self) { mode in
+                            Label(deviceModeTitle(mode), systemImage: deviceModeSymbol(mode))
+                                .tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                }
+
+                if deviceMode == .graphicsDisplay {
+                    ControlOptionsRow(
+                        title: L("Fullscreen"),
+                        subtitle: isFullscreen ? L("Enabled") : L("Disabled"),
+                        systemName: "arrow.up.left.and.arrow.down.right"
+                    ) {
+                        Toggle(L("Fullscreen"), isOn: $isFullscreen)
+                            .labelsHidden()
+                    }
+
+                    ControlOptionsRow(
+                        title: L("Stream Quality"),
+                        subtitle: streamQualitySubtitle,
+                        systemName: "camera.filters"
+                    ) {
+                        Picker(L("Stream Quality"), selection: $streamQualityPreset) {
+                            ForEach(StreamQualityPreset.allCases) { preset in
+                                Label(L(preset.titleKey), systemImage: preset.symbol)
+                                    .tag(preset)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .onChange(of: streamQualityPreset) { _, newValue in
+                            // Apply preset values to custom fields when not custom
+                            if newValue != .custom {
+                                streamMaxWidth = newValue.maxWidth
+                                streamMaxHeight = newValue.maxHeight
+                                streamFrameRate = newValue.frameRate
+                                streamQuality = newValue.quality
+                            }
+                            sendDisplayControl()
+                        }
+                    }
+
+                    if streamQualityPreset == .custom {
+                        VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(L("Max Width")).font(.system(size: 13, weight: .semibold))
+                                Slider(value: $streamMaxWidth, in: 640...2560, step: 80) { _ in sendDisplayControl() }
+                                Text("\(Int(streamMaxWidth)) px").font(.system(size: 10)).foregroundStyle(.secondary)
+                            }
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(L("Max Height")).font(.system(size: 13, weight: .semibold))
+                                Slider(value: $streamMaxHeight, in: 480...1920, step: 60) { _ in sendDisplayControl() }
+                                Text("\(Int(streamMaxHeight)) px").font(.system(size: 10)).foregroundStyle(.secondary)
+                            }
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(L("Frame Rate")).font(.system(size: 13, weight: .semibold))
+                                Slider(value: $streamFrameRate, in: 10...60, step: 5) { _ in sendDisplayControl() }
+                                Text("\(Int(streamFrameRate)) fps").font(.system(size: 10)).foregroundStyle(.secondary)
+                            }
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(L("JPEG Quality")).font(.system(size: 13, weight: .semibold))
+                                Slider(value: $streamQuality, in: 0.25...0.95, step: 0.05) { _ in sendDisplayControl() }
+                                Text(String(format: "%.0f%%", streamQuality * 100)).font(.system(size: 10)).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.leading, 38) // Align with ControlOptionsRow content
                     }
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
             }
 
             ControlOptionsRow(
@@ -202,21 +274,6 @@ struct ControlOptionsPanel: View {
             ) {
                 Toggle(L("Show Controls"), isOn: $showsControls)
                     .labelsHidden()
-            }
-
-            ControlOptionsRow(
-                title: L("Position"),
-                subtitle: L("Deck placement"),
-                systemName: "rectangle.3.group"
-            ) {
-                Picker(L("Position"), selection: $controlsPosition) {
-                    ForEach(ControlsPosition.allCases) { position in
-                        Label(position.localizedTitle, systemImage: position.symbolName)
-                            .tag(position)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
             }
 
             ControlOptionsRow(
@@ -276,6 +333,89 @@ struct ControlOptionsPanel: View {
             return "pencil.tip"
         case .graphicsDisplay:
             return "rectangle.on.rectangle"
+        }
+    }
+
+    private var streamQualitySubtitle: String {
+        switch streamQualityPreset {
+        case .lowLatency:
+            return L("Low latency")
+        case .balanced:
+            return L("Balanced")
+        case .highQuality:
+            return L("High quality")
+        case .custom:
+            return L("Custom")
+        }
+    }
+
+    private func sendDisplayControl() {
+        let preset = streamQualityPreset
+        let control = DisplayControl(
+            action: .update,
+            maxWidth: preset == .custom ? streamMaxWidth : preset.maxWidth,
+            maxHeight: preset == .custom ? streamMaxHeight : preset.maxHeight,
+            framesPerSecond: preset == .custom ? streamFrameRate : preset.frameRate,
+            quality: preset == .custom ? streamQuality : preset.quality
+        )
+        connection.sendDisplayControl(control)
+    }
+}
+
+enum StreamQualityPreset: String, CaseIterable, Identifiable {
+    case lowLatency = "Low Latency"
+    case balanced = "Balanced"
+    case highQuality = "High Quality"
+    case custom = "Custom"
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        rawValue
+    }
+
+    var symbol: String {
+        switch self {
+        case .lowLatency: return "hare"
+        case .balanced: return "slider.horizontal.3"
+        case .highQuality: return "camera.filters"
+        case .custom: return "slider.horizontal.3"
+        }
+    }
+
+    var maxWidth: Double {
+        switch self {
+        case .lowLatency: return 1280
+        case .balanced: return 1600
+        case .highQuality: return 1920
+        case .custom: return 1600
+        }
+    }
+
+    var maxHeight: Double {
+        switch self {
+        case .lowLatency: return 720
+        case .balanced: return 1200
+        case .highQuality: return 1080
+        case .custom: return 1200
+        }
+    }
+
+    var frameRate: Double {
+        switch self {
+        case .lowLatency: return 45
+        case .balanced: return 30
+        case .highQuality: return 20
+        case .custom: return 30
+        }
+    }
+
+    var quality: Double {
+        switch self {
+        case .lowLatency: return 0.45
+        case .balanced: return 0.55
+        case .highQuality: return 0.80
+        case .custom: return 0.55
         }
     }
 }
@@ -417,16 +557,18 @@ struct AccentMeter: View {
 
 struct DeckDivider: View {
     let color: Color
-    let width: CGFloat
+    let thickness: CGFloat
+    let isVertical: Bool
 
-    init(color: Color = .white.opacity(0.08), width: CGFloat = 0.5) {
+    init(color: Color = .white.opacity(0.08), thickness: CGFloat = 0.5, isVertical: Bool = true) {
         self.color = color
-        self.width = width
+        self.thickness = thickness
+        self.isVertical = isVertical
     }
 
     var body: some View {
         color
-            .frame(width: width)
+            .frame(width: isVertical ? nil : thickness, height: isVertical ? thickness : nil)
     }
 }
 

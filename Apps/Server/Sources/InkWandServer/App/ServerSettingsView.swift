@@ -6,6 +6,7 @@ struct ServerSettingsView: View {
     let appState: ServerAppState
     let refresh: () -> Void
     let setAutostart: (Bool) -> Void
+    let setShowUIOnStartup: (Bool) -> Void
     let openFirewall: @MainActor @Sendable () -> Void
 
     @State private var selectedSection: ServerSettingsSection? = .status
@@ -26,6 +27,7 @@ struct ServerSettingsView: View {
                     appState: appState,
                     refresh: refresh,
                     setAutostart: setAutostart,
+                    setShowUIOnStartup: setShowUIOnStartup,
                     openFirewall: openFirewall
                 )
                 .padding(.horizontal, 32)
@@ -48,6 +50,7 @@ private struct ServerSettingsContentView: View {
     let appState: ServerAppState
     let refresh: () -> Void
     let setAutostart: (Bool) -> Void
+    let setShowUIOnStartup: (Bool) -> Void
     let openFirewall: @MainActor @Sendable () -> Void
 
     var body: some View {
@@ -74,6 +77,10 @@ private struct ServerSettingsContentView: View {
                     autostartEnabled: Binding(
                         get: { appState.autostartEnabled },
                         set: { setAutostart($0) }
+                    ),
+                    showUIOnStartup: Binding(
+                        get: { appState.showUIOnStartup },
+                        set: { setShowUIOnStartup($0) }
                     ),
                     setAutostart: setAutostart,
                     openFirewall: openFirewall

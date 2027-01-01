@@ -32,19 +32,24 @@ struct DisplayProfile: Equatable, Sendable {
     static func forTransport(_ transport: String) -> DisplayProfile {
         switch transport.uppercased() {
         case "USB":
+            // USB via iproxy/usbmuxd: measured ~10-15 MB/s throughput on modern systems.
+            // 1920x1440 @ 60fps q0.60 = ~200 KB/frame * 60 = ~12 MB/s target
+            // Adaptation will step down if the tunnel can't keep up.
             return DisplayProfile(
-                maxWidth: 1600,
-                maxHeight: 1200,
-                framesPerSecond: 45,
-                quality: 0.50,
+                maxWidth: 1920,
+                maxHeight: 1440,
+                framesPerSecond: 60,
+                quality: 0.60,
                 captureSlots: 4
             )
         default:
+            // Wi-Fi: typically 20+ MB/s available. Higher quality for better visuals.
+            // 1920x1440 @ 30fps q0.80 = ~250 KB/frame * 30 = ~7.5 MB/s target
             return DisplayProfile(
-                maxWidth: 1600,
-                maxHeight: 1200,
+                maxWidth: 1920,
+                maxHeight: 1440,
                 framesPerSecond: 30,
-                quality: 0.60,
+                quality: 0.80,
                 captureSlots: 2
             )
         }

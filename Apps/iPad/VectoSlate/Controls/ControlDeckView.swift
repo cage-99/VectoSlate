@@ -12,40 +12,78 @@ struct ControlDeckView: View {
     @ObservedObject var connection: TabletConnection
     @Binding var showsControls: Bool
     @Binding var controlsPosition: ControlsPosition
-    @State private var showsOptions = false
+    @Binding var isFullscreen: Bool
+    @Binding var showsOptionsPopover: Bool
     @State private var revealsControls = true
     @State private var controlsRevealTask: Task<Void, Never>?
     @AppStorage("inkwand.targetApp") private var targetApp: TargetApp = .krita
 
     private let controlItems = ControlDeckItem.allCases
 
+    private var isVerticalLayout: Bool {
+        controlsPosition == .left || controlsPosition == .right
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let deckInset: CGFloat = 8
-            let itemHeight = max(proxy.size.height - deckInset * 2, 64)
-            let encoderRowHeight = max((itemHeight - 8) / 2, 26)
-            let encoderWidth = max(encoderRowHeight * 8.2, 230)
-            let collapsedWidth: CGFloat = 84
-            let contentWidth = max(proxy.size.width - deckInset * 2, 0)
-            let deckWidth = showsControls ? proxy.size.width : collapsedWidth + deckInset * 2
+            let isVertical = isVerticalLayout
 
-            controlDeckItems(
-                encoderWidth: encoderWidth,
-                encoderRowHeight: encoderRowHeight
-            )
-            .frame(
-                width: showsControls ? contentWidth : collapsedWidth,
-                height: itemHeight,
-                alignment: .trailing
-            )
-            .padding(deckInset)
-            .frame(width: deckWidth, alignment: .trailing)
-            .inkWandGlass(cornerRadius: ControlDeckMetrics.outerRadius)
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .animation(.snappy(duration: 0.22), value: showsControls)
+            if isVertical {
+                // Vertical layout for left/right positions
+                let itemWidth: CGFloat = 120
+                let encoderHeight: CGFloat = 280  // More space for taller buttons
+                let encoderRowWidth = itemWidth - 16
+                let collapsedHeight: CGFloat = 84
+                let contentHeight = max(proxy.size.height - deckInset * 2, 0)
+                let deckHeight = showsControls ? proxy.size.height : collapsedHeight + deckInset * 2
+
+                controlDeckItemsVertical(
+                    encoderHeight: encoderHeight,
+                    encoderRowWidth: encoderRowWidth
+                )
+                .frame(
+                    width: itemWidth,
+                    height: showsControls ? contentHeight : collapsedHeight,
+                    alignment: .top
+                )
+                .padding(deckInset)
+                .frame(height: deckHeight, alignment: .top)
+                .inkWandGlass(cornerRadius: ControlDeckMetrics.outerRadius)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .animation(.snappy(duration: 0.22), value: showsControls)
+            } else {
+                // Horizontal layout for top/bottom positions
+                let itemHeight = max(proxy.size.height - deckInset * 2, 64)
+                let encoderRowHeight = max((itemHeight - 8) / 2, 26)
+                let encoderWidth = max(encoderRowHeight * 8.2, 230)
+                let collapsedWidth: CGFloat = 84
+                let contentWidth = max(proxy.size.width - deckInset * 2, 0)
+                let deckWidth = showsControls ? proxy.size.width : collapsedWidth + deckInset * 2
+
+                controlDeckItemsHorizontal(
+                    encoderWidth: encoderWidth,
+                    encoderRowHeight: encoderRowHeight
+                )
+                .frame(
+                    width: showsControls ? contentWidth : collapsedWidth,
+                    height: itemHeight,
+                    alignment: .trailing
+                )
+                .padding(deckInset)
+                .frame(width: deckWidth, alignment: .trailing)
+                .inkWandGlass(cornerRadius: ControlDeckMetrics.outerRadius)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .animation(.snappy(duration: 0.22), value: showsControls)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .frame(minHeight: 82, maxHeight: 150)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(
+            minWidth: isVerticalLayout ? 120 : nil,
+            maxWidth: isVerticalLayout ? 150 : .infinity,
+            minHeight: isVerticalLayout ? nil : 82,
+            maxHeight: isVerticalLayout ? .infinity : 150
+        )
         .onAppear {
             revealsControls = showsControls
         }
@@ -70,7 +108,7 @@ struct ControlDeckView: View {
         }
     }
 
-    private func controlDeckItems(
+    private func controlDeckItemsHorizontal(
         encoderWidth: CGFloat,
         encoderRowHeight: CGFloat
     ) -> some View {
@@ -79,18 +117,43 @@ struct ControlDeckView: View {
                 Group {
                     ForEach(Array(controlItems.enumerated()), id: \.element.id) { index, item in
                         if index > 0 {
-                            DeckDivider()
+                            DeckDivider(isVertical: false)
                         }
                         controlItem(item, encoderWidth: encoderWidth, encoderRowHeight: encoderRowHeight)
                     }
 
-                    DeckDivider()
+                    DeckDivider(isVertical: false)
                 }
                 .transition(.opacity)
             }
             statusMenu
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: controlsPosition == .right ? .trailing : .leading)
+    }
+
+    private func controlDeckItemsVertical(
+        encoderHeight: CGFloat,
+        encoderRowWidth: CGFloat
+    ) -> some View {
+        // Custom order for vertical layout: History, Tools, Brush (Pressure+Options are in separate mini-deck)
+        let verticalItems: [ControlDeckItem] = [.history, .tools, .brush]
+
+        return VStack(spacing: 12) {
+            if revealsControls {
+                Group {
+                    ForEach(Array(verticalItems.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 {
+                            DeckDivider(isVertical: true)
+                        }
+                        controlItemVertical(item, encoderHeight: encoderHeight, encoderRowWidth: encoderRowWidth)
+                    }
+
+                    DeckDivider(isVertical: true)
+                }
+                .transition(.opacity)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     @ViewBuilder
@@ -116,6 +179,29 @@ struct ControlDeckView: View {
         }
     }
 
+    @ViewBuilder
+    private func controlItemVertical(
+        _ item: ControlDeckItem,
+        encoderHeight: CGFloat,
+        encoderRowWidth: CGFloat
+    ) -> some View {
+        switch item {
+        case .history:
+            historyControlsVertical
+                .frame(minHeight: 98, maxHeight: .infinity)
+        case .brush:
+            brushSettingControlsVertical(encoderHeight: encoderHeight, encoderRowWidth: encoderRowWidth)
+                .frame(height: encoderHeight)
+                .layoutPriority(1)
+        case .tools:
+            toolControlsVertical
+                .frame(minHeight: 98, maxHeight: .infinity)
+        case .pressure:
+            pressureReadoutVertical
+                .frame(height: 96)
+        }
+    }
+
     private var historyControls: some View {
         HStack(spacing: 10) {
             PadButton(systemName: "arrow.uturn.backward") {
@@ -125,6 +211,20 @@ struct ControlDeckView: View {
             PadButton(systemName: "arrow.uturn.forward") {
                 connection.sendPadAction(.redo)
             }
+        }
+    }
+
+    private var historyControlsVertical: some View {
+        VStack(spacing: 10) {
+            PadButton(systemName: "arrow.uturn.backward") {
+                connection.sendPadAction(.undo)
+            }
+            .frame(height: 100)
+
+            PadButton(systemName: "arrow.uturn.forward") {
+                connection.sendPadAction(.redo)
+            }
+            .frame(height: 100)
         }
     }
 
@@ -156,6 +256,37 @@ struct ControlDeckView: View {
                 }
             )
         }
+    }
+
+        private func brushSettingControlsVertical(encoderHeight: CGFloat, encoderRowWidth: CGFloat) -> some View {
+        VStack(spacing: 8) {
+            CircularDialControl(
+                size: encoderRowWidth * 0.95,
+                title: L("Brush size"),
+                onIncrement: { connection.sendPadAction(.brushLarger) },
+                onDecrement: { connection.sendPadAction(.brushSmaller) }
+            )
+
+            CircularDialControl(
+                size: encoderRowWidth * 0.95,
+                title: L("Opacity level"),
+                onIncrement: { connection.sendPadAction(.opacityHigher) },
+                onDecrement: { connection.sendPadAction(.opacityLower) }
+            )
+            .disabled(targetApp == .tahoma2d)
+            .opacity(targetApp == .tahoma2d ? 0.45 : 1.0)
+            .overlay(
+                Group {
+                    if targetApp == .tahoma2d {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(.white.opacity(0.35), lineWidth: 1)
+                    }
+                }
+            )
+        }
+        .padding(.vertical, 4)
+        .frame(height: encoderHeight)
+        .layoutPriority(1)
     }
 
     private func relativeInputRow(
@@ -193,6 +324,24 @@ struct ControlDeckView: View {
         }
     }
 
+    private var toolControlsVertical: some View {
+        VStack(spacing: 10) {
+            ToolPadButton(systemName: "pencil.tip", label: L("PEN"), isActive: connection.tool == .pen) {
+                if connection.tool != .pen {
+                    connection.setTool(.pen)
+                }
+            }
+            .frame(height: 100)
+
+            ToolPadButton(systemName: "eraser", label: L("ERASE"), isActive: connection.tool == .eraser) {
+                if connection.tool != .eraser {
+                    connection.setTool(.eraser)
+                }
+            }
+            .frame(height: 100)
+        }
+    }
+
     private var pressureReadout: some View {
         ReadoutPanel(
             title: L("PRESSURE"),
@@ -202,9 +351,19 @@ struct ControlDeckView: View {
         )
     }
 
+    private var pressureReadoutVertical: some View {
+        ReadoutPanel(
+            title: L("PRESSURE"),
+            value: formattedPressure,
+            footnote: String(format: L("TILT %@"), formattedTilt),
+            progress: connection.lastPressure
+        )
+        .frame(width: 76, height: 76)
+    }
+
     private var statusMenu: some View {
         Button {
-            showsOptions.toggle()
+            showsOptionsPopover.toggle()
         } label: {
             StatusOptionsModule(
                 color: statusColor,
@@ -216,18 +375,30 @@ struct ControlDeckView: View {
             .contentShape(ControlDeckMetrics.buttonShape)
         }
         .buttonStyle(.plain)
-        .frame(width: ControlDeckMetrics.optionsButtonWidth)
+        .frame(
+            width: ControlDeckMetrics.optionsButtonWidth,
+            height: isVerticalLayout ? 60 : nil
+        )
         .layoutPriority(1.0)
-        .popover(isPresented: $showsOptions, attachmentAnchor: .rect(.bounds), arrowEdge: controlsPosition == .top ? .top : .bottom) {
+        .popover(isPresented: $showsOptionsPopover, attachmentAnchor: .rect(.bounds), arrowEdge: arrowEdgeForPopover) {
             ControlOptionsPanel(
                 connection: connection,
                 mode: $connection.mode,
                 deviceMode: $connection.deviceMode,
                 showsControls: $showsControls,
-                controlsPosition: $controlsPosition,
-                targetApp: $targetApp
+                targetApp: $targetApp,
+                isFullscreen: $isFullscreen
             )
             .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private var arrowEdgeForPopover: Edge {
+        switch controlsPosition {
+        case .top: return .top
+        case .bottom: return .bottom
+        case .left: return .leading
+        case .right: return .trailing
         }
     }
 
@@ -257,7 +428,9 @@ struct ControlDeckView: View {
     ControlDeckView(
         connection: TabletConnection(),
         showsControls: .constant(true),
-        controlsPosition: .constant(.top)
+        controlsPosition: .constant(.top),
+        isFullscreen: .constant(false),
+        showsOptionsPopover: .constant(false)
     )
     .padding()
     .background(Color.black)
@@ -268,7 +441,9 @@ struct ControlDeckView: View {
     ControlDeckView(
         connection: TabletConnection(),
         showsControls: .constant(false),
-        controlsPosition: .constant(.bottom)
+        controlsPosition: .constant(.bottom),
+        isFullscreen: .constant(false),
+        showsOptionsPopover: .constant(false)
     )
     .frame(width: 420, height: 104)
     .padding()

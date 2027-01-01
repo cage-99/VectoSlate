@@ -330,6 +330,18 @@ final class TabletClient: @unchecked Sendable {
         #else
         _ = setsockopt(fd, Int32(IPPROTO_TCP), TCP_NODELAY, &enabled, socklen_t(MemoryLayout<Int32>.size))
         #endif
+
+        // Additional low-latency socket options
+        #if !os(Windows)
+        // Enable TCP_QUICKACK for faster ACKs (Linux only)
+        #if os(Linux)
+        _ = setsockopt(fd, Int32(IPPROTO_TCP), TCP_QUICKACK, &enabled, socklen_t(MemoryLayout<Int32>.size))
+        #endif
+        // Set socket send/receive buffers for lower latency
+        var bufferSize: Int32 = 65536 // 64KB
+        _ = setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &bufferSize, socklen_t(MemoryLayout<Int32>.size))
+        _ = setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bufferSize, socklen_t(MemoryLayout<Int32>.size))
+        #endif
     }
 
     private static func ensureSocketStartup() {

@@ -5,22 +5,26 @@ import SwiftCrossUI
 struct ServerAppState {
     var runtime: ServerRuntimeSnapshot
     var autostartEnabled: Bool
+    var showUIOnStartup: Bool
     var now: Date
 
     static let initial = ServerAppState(
         runtime: .initial,
         autostartEnabled: false,
+        showUIOnStartup: true,
         now: Date()
     )
 
     static func snapshot(
         runtime: InkWandServerRuntime,
         autostartEnabled: Bool,
+        showUIOnStartup: Bool,
         now: Date = Date()
     ) -> ServerAppState {
         ServerAppState(
             runtime: ServerRuntimeSnapshot(runtime: runtime),
             autostartEnabled: autostartEnabled,
+            showUIOnStartup: showUIOnStartup,
             now: now
         )
     }

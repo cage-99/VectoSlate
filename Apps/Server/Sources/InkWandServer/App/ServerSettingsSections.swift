@@ -169,6 +169,7 @@ struct VirtualDevicesSection: View {
 
 struct StartupSection: View {
     @Binding var autostartEnabled: Bool
+    @Binding var showUIOnStartup: Bool
     let setAutostart: (Bool) -> Void
     let openFirewall: @MainActor @Sendable () -> Void
 
@@ -183,6 +184,14 @@ struct StartupSection: View {
                         set: { setAutostart($0) }
                     ))
                     .toggleStyle(.switch)
+                }
+                .padding()
+                Divider()
+                HStack {
+                    AppLabel("Show UI on startup")
+                    Spacer()
+                    Toggle("", isOn: $showUIOnStartup)
+                        .toggleStyle(.switch)
                 }
                 .padding()
                 Divider()
