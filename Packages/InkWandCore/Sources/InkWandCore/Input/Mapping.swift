@@ -38,11 +38,15 @@ public struct TabletMapper: Sendable {
     public var maxX: Int32
     public var maxY: Int32
     public var maxPressure: Int32
+    public var minX: Int32
+    public var minY: Int32
 
-    public init(maxX: Int32 = 65535, maxY: Int32 = 65535, maxPressure: Int32 = 65535) {
+    public init(maxX: Int32 = 65535, maxY: Int32 = 65535, maxPressure: Int32 = 65535, minX: Int32 = 0, minY: Int32 = 0) {
         self.maxX = maxX
         self.maxY = maxY
         self.maxPressure = maxPressure
+        self.minX = minX
+        self.minY = minY
     }
 
     public func map(_ sample: PencilSample) -> MappedPenEvent {
@@ -52,9 +56,12 @@ public struct TabletMapper: Sendable {
         let clampedPressure = touching ? clamp(sample.pressure, lower: 0, upper: 1) : 0
         let tilt = Self.makeTilt(altitude: sample.altitude, azimuth: sample.azimuth)
 
+        let rangeX = maxX - minX
+        let rangeY = maxY - minY
+
         return MappedPenEvent(
-            x: Int32((clampedX * Double(maxX)).rounded()),
-            y: Int32((clampedY * Double(maxY)).rounded()),
+            x: minX + Int32((clampedX * Double(rangeX)).rounded()),
+            y: minY + Int32((clampedY * Double(rangeY)).rounded()),
             pressure: Int32((clampedPressure * Double(maxPressure)).rounded()),
             tiltX: tilt.x,
             tiltY: tilt.y,

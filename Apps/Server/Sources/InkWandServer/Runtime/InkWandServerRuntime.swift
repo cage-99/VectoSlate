@@ -115,8 +115,24 @@ final class InkWandServerRuntime: @unchecked Sendable {
             } else {
                 ServerLog.info("Tahoma2D pad plugin bridge disabled (INKWAND_TAHOMA2D_BRIDGE=0)")
             }
-            let mapper = TabletMapper()
-            let inputDevices = try Self.makeInputDevices(mapper: mapper, bindingStore: bindingStore, verbose: verbose)
+            // Create TabletMapper with correct screen coordinates for the target monitor
+            let targetRegion = DisplayRegionResolver.resolve()
+            let isVirtualMonitor = targetRegion.x > 0 || targetRegion.y > 0
+
+            let minX = isVirtualMonitor ? Int32(targetRegion.x) : Int32(0)
+            let minY = isVirtualMonitor ? Int32(targetRegion.y) : Int32(0)
+            let maxX = isVirtualMonitor ? Int32(targetRegion.width) : 65535
+            let maxY = isVirtualMonitor ? Int32(targetRegion.height) : 65535
+
+            let screenMapper = TabletMapper(
+                maxX: maxX,
+                maxY: maxY,
+                maxPressure: 65535,
+                minX: minX,
+                minY: minY
+            )
+
+            let inputDevices = try Self.makeInputDevices(mapper: screenMapper, bindingStore: bindingStore, verbose: verbose)
             let sessionCoordinator = TabletSessionCoordinator(
                 device: inputDevices.pen,
                 padDevice: inputDevices.pad,
@@ -408,11 +424,14 @@ final class InkWandServerRuntime: @unchecked Sendable {
             ServerLog.info("Configuring input devices for virtual monitor HEADLESS-1 at \(targetRegion.x)x\(targetRegion.y) \(targetRegion.width)x\(targetRegion.height)")
         }
 
+        // Create device mapper for X11 device mapping (stylus/touch)
+        let deviceMapper = XInputDeviceMapper(verbose: verbose)
+
         return InputDeviceSet(
             pen: try UInputPenDevice(maxX: maxX, maxY: maxY, maxPressure: mapper.maxPressure, minX: minX, minY: minY),
             touch: try UInputTouchDevice(maxX: maxX, maxY: maxY, minX: minX, minY: minY),
             pad: try UInputPadDevice(bindingMap: try bindingStore.load().validating(allowedKeyCodes: LinuxInput.keyEsc...LinuxInput.keyMicMute)),
-            mapper: XInputDeviceMapper(verbose: verbose)
+            mapper: deviceMapper
         )
         #elseif os(macOS)
         _ = bindingStore
