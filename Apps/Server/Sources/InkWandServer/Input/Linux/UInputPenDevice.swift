@@ -8,6 +8,8 @@ final class UInputPenDevice {
     private let maxX: Int32
     private let maxY: Int32
     private let maxPressure: Int32
+    private let minX: Int32
+    private let minY: Int32
     private var isDestroyed = false
     private var activeTool: PencilTool?
     private var isTouching = false
@@ -18,10 +20,12 @@ final class UInputPenDevice {
     private static let penSerial: Int32 = 0x170101
     private static let eraserSerial: Int32 = 0x170102
 
-    init(maxX: Int32, maxY: Int32, maxPressure: Int32) throws {
+    init(maxX: Int32, maxY: Int32, maxPressure: Int32, minX: Int32 = 0, minY: Int32 = 0) throws {
         self.maxX = maxX
         self.maxY = maxY
         self.maxPressure = maxPressure
+        self.minX = minX
+        self.minY = minY
 
         let opened = "/dev/uinput".withCString { path in
             Glibc.open(path, O_WRONLY | O_NONBLOCK)
@@ -146,13 +150,13 @@ final class UInputPenDevice {
     }
 
     private func configure() throws {
-        try setString(request: LinuxInput.uiSetPhys, value: "inkwand/pen")
-
+        // Set ALL bits first (ev, key, abs, msc, prop)
         try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evKey)
         try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evAbs)
         try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evMsc)
         try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evSyn)
         _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, LinuxInput.inputPropDirect)
+        _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, 0)  // INPUT_PROP_POINTER
 
         try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolPen)
         try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolRubber)
@@ -168,18 +172,28 @@ final class UInputPenDevice {
         try setBit(request: LinuxInput.uiSetMscBit, value: LinuxInput.mscSerial)
         try setBit(request: LinuxInput.uiSetMscBit, value: LinuxInput.mscTimestamp)
 
-        if try !configureWithModernUInput() {
-            var userDevice = UInputUserDeviceBuffer(name: Self.deviceName)
-            userDevice.setInputID(busType: LinuxInput.busUSB, vendor: 0x1701, product: 0x1701, version: 1)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absX, minimum: 0, maximum: maxX)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absY, minimum: 0, maximum: maxY)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absPressure, minimum: 0, maximum: maxPressure)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absDistance, minimum: 0, maximum: 1)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absTiltX, minimum: -90, maximum: 90)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absTiltY, minimum: -90, maximum: 90)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absMisc, minimum: 0, maximum: Self.penToolID)
+        // Modern UI_DEV_SETUP for axes only (all bits already set)
+        var setup = UInputSetupBuffer(name: Self.deviceName)
+        setup.setInputID(busType: LinuxInput.busUSB, vendor: 0x1701, product: 0x1701, version: 1)
 
-            try userDevice.write(to: fd)
+        // Calculate resolution from monitor physical dimensions (units/mm)
+        // Monitor: 1920x1080 pixels, 520x290mm physical
+        let resX = Int32(max(1, Double(maxX - minX) / 520.0))
+        let resY = Int32(max(1, Double(maxY - minY) / 290.0))
+
+        try setupAxis(code: LinuxInput.absX, minimum: minX, maximum: maxX, resolution: resX)
+        try setupAxis(code: LinuxInput.absY, minimum: minY, maximum: maxY, resolution: resY)
+        try setupAxis(code: LinuxInput.absPressure, minimum: 0, maximum: maxPressure, resolution: 12)
+        try setupAxis(code: LinuxInput.absDistance, minimum: 0, maximum: 1, resolution: 0)
+        try setupAxis(code: LinuxInput.absTiltX, minimum: -90, maximum: 90, resolution: 12)
+        try setupAxis(code: LinuxInput.absTiltY, minimum: -90, maximum: 90, resolution: 12)
+        try setupAxis(code: LinuxInput.absMisc, minimum: 0, maximum: Self.penToolID, resolution: 0)
+
+        guard linuxIoctlBytes(fd, LinuxInput.uiDevSetup, &setup.bytes) == 0 else {
+            if errno == EINVAL {
+                throw ServerError.posix("UI_DEV_SETUP failed", errno)
+            }
+            throw ServerError.posix("UI_DEV_SETUP", errno)
         }
 
         guard linuxIoctl(fd, LinuxInput.uiDevCreate) == 0 else {
@@ -191,8 +205,13 @@ final class UInputPenDevice {
         var setup = UInputSetupBuffer(name: Self.deviceName)
         setup.setInputID(busType: LinuxInput.busUSB, vendor: 0x1701, product: 0x1701, version: 1)
 
-        try setupAxis(code: LinuxInput.absX, minimum: 0, maximum: maxX, resolution: 12)
-        try setupAxis(code: LinuxInput.absY, minimum: 0, maximum: maxY, resolution: 12)
+        // Calculate resolution from monitor physical dimensions (units/mm)
+        // Monitor: 1920x1080 pixels, 520x290mm physical
+        let resX = Int32(max(1, Double(maxX - minX) / 520.0))
+        let resY = Int32(max(1, Double(maxY - minY) / 290.0))
+
+        try setupAxis(code: LinuxInput.absX, minimum: minX, maximum: maxX, resolution: resX)
+        try setupAxis(code: LinuxInput.absY, minimum: minY, maximum: maxY, resolution: resY)
         try setupAxis(code: LinuxInput.absPressure, minimum: 0, maximum: maxPressure, resolution: 12)
         try setupAxis(code: LinuxInput.absDistance, minimum: 0, maximum: 1, resolution: 0)
         try setupAxis(code: LinuxInput.absTiltX, minimum: -90, maximum: 90, resolution: 12)
@@ -277,7 +296,8 @@ final class UInputPenDevice {
 }
 
 struct UInputSetupBuffer {
-    private static let byteCount = 8 + 80 + 4
+    // uinput_setup: id(8) + name[80] + ff_effects_max(4) = 92 bytes
+    private static let byteCount = 92
     private static let nameOffset = 8
     private static let ffEffectsOffset = 88
 
@@ -315,7 +335,7 @@ struct UInputSetupBuffer {
 }
 
 struct UInputAbsSetupBuffer {
-    private static let byteCount = 28
+    private static let byteCount = 24  // code(2) + pad(2) + min(4) + max(4) + fuzz(4) + flat(4) + resolution(4) = 24 bytes
 
     var bytes = [UInt8](repeating: 0, count: byteCount)
 

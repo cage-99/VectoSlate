@@ -57,8 +57,8 @@ enum LinuxInput {
 
     static let uiDevCreate: UInt = 0x5501
     static let uiDevDestroy: UInt = 0x5502
-    static let uiDevSetup: UInt = 0x405C5503
-    static let uiAbsSetup: UInt = 0x401C5504
+    static let uiDevSetup: UInt = 0x405C5503  // _IOW('U', 3, size=92)
+    static let uiAbsSetup: UInt = 0x40185504  // _IOW('U', 4, size=24)
     static let uiSetEvBit: UInt = 0x40045564
     static let uiSetKeyBit: UInt = 0x40045565
     static let uiSetAbsBit: UInt = 0x40045567

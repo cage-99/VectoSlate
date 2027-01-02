@@ -8,6 +8,8 @@ final class UInputTouchDevice {
     private let maxX: Int32
     private let maxY: Int32
     private let maxPressure: Int32
+    private let minX: Int32
+    private let minY: Int32
     private let name: String
     private let physicalPath: String
     private var isDestroyed = false
@@ -18,12 +20,16 @@ final class UInputTouchDevice {
         maxX: Int32,
         maxY: Int32,
         maxPressure: Int32 = 65535,
+        minX: Int32 = 0,
+        minY: Int32 = 0,
         name: String = UInputTouchDevice.deviceName,
         physicalPath: String = "inkwand/touch"
     ) throws {
         self.maxX = maxX
         self.maxY = maxY
         self.maxPressure = maxPressure
+        self.minX = minX
+        self.minY = minY
         self.name = name
         self.physicalPath = physicalPath
 
@@ -193,13 +199,13 @@ final class UInputTouchDevice {
     }
 
     private func configure() throws {
-        try setString(request: LinuxInput.uiSetPhys, value: physicalPath)
-
+        // Set ALL bits first (ev, key, abs, msc, prop)
         try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evKey)
         try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evAbs)
         try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evMsc)
         try setBit(request: LinuxInput.uiSetEvBit, value: LinuxInput.evSyn)
         _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, LinuxInput.inputPropDirect)
+        _ = linuxIoctl(fd, LinuxInput.uiSetPropBit, 0)  // INPUT_PROP_POINTER
 
         try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnTouch)
         try setBit(request: LinuxInput.uiSetKeyBit, value: LinuxInput.btnToolFinger)
@@ -219,21 +225,33 @@ final class UInputTouchDevice {
         try setBit(request: LinuxInput.uiSetAbsBit, value: LinuxInput.absMtTouchMajor)
         try setBit(request: LinuxInput.uiSetAbsBit, value: LinuxInput.absMtTouchMinor)
         try setBit(request: LinuxInput.uiSetAbsBit, value: LinuxInput.absMtOrientation)
+        try setBit(request: LinuxInput.uiSetMscBit, value: LinuxInput.mscTimestamp)
 
-        if try !configureWithModernUInput() {
-            var userDevice = UInputTouchUserDeviceBuffer(name: name)
-            userDevice.setInputID(busType: LinuxInput.busVirtual, vendor: 0x1701, product: 0x1701, version: 1)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absX, minimum: 0, maximum: maxX)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absY, minimum: 0, maximum: maxY)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absMtSlot, minimum: 0, maximum: Self.maxSlot)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absMtTrackingID, minimum: 0, maximum: Self.maxTrackingID)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absMtPositionX, minimum: 0, maximum: maxX)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absMtPositionY, minimum: 0, maximum: maxY)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absMtPressure, minimum: 0, maximum: maxPressure)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absMtTouchMajor, minimum: 0, maximum: maxPressure)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absMtTouchMinor, minimum: 0, maximum: maxPressure)
-            userDevice.setAbsoluteAxis(code: LinuxInput.absMtOrientation, minimum: 0, maximum: 1)
-            try userDevice.write(to: fd)
+        // Modern UI_DEV_SETUP for axes only (all bits already set)
+        var setup = UInputSetupBuffer(name: name)
+        setup.setInputID(busType: LinuxInput.busVirtual, vendor: 0x1701, product: 0x1701, version: 1)
+
+        // Calculate resolution from monitor physical dimensions (units/mm)
+        // Monitor: 1920x1080 pixels, 520x290mm physical
+        let resX = Int32(max(1, Double(maxX - minX) / 520.0))
+        let resY = Int32(max(1, Double(maxY - minY) / 290.0))
+
+        try setupAxis(code: LinuxInput.absX, minimum: minX, maximum: maxX, resolution: resX)
+        try setupAxis(code: LinuxInput.absY, minimum: minY, maximum: maxY, resolution: resY)
+        try setupAxis(code: LinuxInput.absMtSlot, minimum: 0, maximum: Self.maxSlot, resolution: 0)
+        try setupAxis(code: LinuxInput.absMtTrackingID, minimum: 0, maximum: Self.maxTrackingID, resolution: 0)
+        try setupAxis(code: LinuxInput.absMtPositionX, minimum: minX, maximum: maxX, resolution: resX)
+        try setupAxis(code: LinuxInput.absMtPositionY, minimum: minY, maximum: maxY, resolution: resY)
+        try setupAxis(code: LinuxInput.absMtPressure, minimum: 0, maximum: maxPressure, resolution: 0)
+        try setupAxis(code: LinuxInput.absMtTouchMajor, minimum: 0, maximum: maxPressure, resolution: 12)
+        try setupAxis(code: LinuxInput.absMtTouchMinor, minimum: 0, maximum: maxPressure, resolution: 12)
+        try setupAxis(code: LinuxInput.absMtOrientation, minimum: 0, maximum: 1, resolution: 0)
+
+        guard linuxIoctlBytes(fd, LinuxInput.uiDevSetup, &setup.bytes) == 0 else {
+            if errno == EINVAL {
+                throw ServerError.posix("UI_DEV_SETUP failed", errno)
+            }
+            throw ServerError.posix("UI_DEV_SETUP", errno)
         }
 
         guard linuxIoctl(fd, LinuxInput.uiDevCreate) == 0 else {
@@ -245,12 +263,17 @@ final class UInputTouchDevice {
         var setup = UInputSetupBuffer(name: name)
         setup.setInputID(busType: LinuxInput.busVirtual, vendor: 0x1701, product: 0x1701, version: 1)
 
-        try setupAxis(code: LinuxInput.absX, minimum: 0, maximum: maxX, resolution: 200)
-        try setupAxis(code: LinuxInput.absY, minimum: 0, maximum: maxY, resolution: 200)
+        // Calculate resolution from monitor physical dimensions (units/mm)
+        // Monitor: 1920x1080 pixels, 520x290mm physical
+        let resX = Int32(max(1, Double(maxX - minX) / 520.0))
+        let resY = Int32(max(1, Double(maxY - minY) / 290.0))
+
+        try setupAxis(code: LinuxInput.absX, minimum: minX, maximum: maxX, resolution: resX)
+        try setupAxis(code: LinuxInput.absY, minimum: minY, maximum: maxY, resolution: resY)
         try setupAxis(code: LinuxInput.absMtSlot, minimum: 0, maximum: Self.maxSlot, resolution: 0)
         try setupAxis(code: LinuxInput.absMtTrackingID, minimum: 0, maximum: Self.maxTrackingID, resolution: 0)
-        try setupAxis(code: LinuxInput.absMtPositionX, minimum: 0, maximum: maxX, resolution: 200)
-        try setupAxis(code: LinuxInput.absMtPositionY, minimum: 0, maximum: maxY, resolution: 200)
+        try setupAxis(code: LinuxInput.absMtPositionX, minimum: minX, maximum: maxX, resolution: resX)
+        try setupAxis(code: LinuxInput.absMtPositionY, minimum: minY, maximum: maxY, resolution: resY)
         try setupAxis(code: LinuxInput.absMtPressure, minimum: 0, maximum: maxPressure, resolution: 0)
         try setupAxis(code: LinuxInput.absMtTouchMajor, minimum: 0, maximum: maxPressure, resolution: 12)
         try setupAxis(code: LinuxInput.absMtTouchMinor, minimum: 0, maximum: maxPressure, resolution: 12)
